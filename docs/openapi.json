@@ -1,6 +1,77 @@
 {
   "components": {
     "schemas": {
+      "AccountStatus": {
+        "enum": [
+          "ACTIVE",
+          "DORMANT",
+          "CLOSED"
+        ],
+        "title": "AccountStatus",
+        "type": "string"
+      },
+      "AccountType": {
+        "enum": [
+          "INDIVIDUAL",
+          "SOLE_PROPRIETORSHIP",
+          "PARTNERSHIP",
+          "COMPANY",
+          "TRUST",
+          "NODAL",
+          "POOL",
+          "ESCROW",
+          "SPECIAL_PURPOSE"
+        ],
+        "title": "AccountType",
+        "type": "string"
+      },
+      "AddVpaRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "ifsc": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ifsc"
+          },
+          "vpa": {
+            "pattern": "^[a-zA-Z0-9.\\-_]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,63}$",
+            "title": "Vpa",
+            "type": "string"
+          }
+        },
+        "required": [
+          "vpa"
+        ],
+        "title": "AddVpaRequest",
+        "type": "object"
+      },
+      "AddVpaResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "vpa_normalised": {
+            "title": "Vpa Normalised",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "vpa_normalised"
+        ],
+        "title": "AddVpaResponse",
+        "type": "object"
+      },
       "ApiClientResponse": {
         "additionalProperties": false,
         "properties": {
@@ -98,6 +169,133 @@
         "title": "ApiClientStatus",
         "type": "string"
       },
+      "BatchItemResult": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "created",
+              "duplicate",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "status"
+        ],
+        "title": "BatchItemResult",
+        "type": "object"
+      },
+      "BatchSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "duplicate": {
+            "title": "Duplicate",
+            "type": "integer"
+          },
+          "error": {
+            "title": "Error",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "created",
+          "duplicate",
+          "error"
+        ],
+        "title": "BatchSummary",
+        "type": "object"
+      },
+      "BatchTransactionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IngestTransactionRequest"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "BatchTransactionRequest",
+        "type": "object"
+      },
+      "BatchTransactionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/BatchItemResult"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/BatchSummary"
+          }
+        },
+        "required": [
+          "results",
+          "summary"
+        ],
+        "title": "BatchTransactionResponse",
+        "type": "object"
+      },
+      "CounterpartyKind": {
+        "enum": [
+          "VPA",
+          "ACCOUNT",
+          "MERCHANT",
+          "CASH",
+          "CARD_NETWORK"
+        ],
+        "title": "CounterpartyKind",
+        "type": "string"
+      },
       "CreateApiClientRequest": {
         "additionalProperties": false,
         "properties": {
@@ -168,6 +366,50 @@
         "title": "CreateApiClientResponse",
         "type": "object"
       },
+      "CustomerType": {
+        "enum": [
+          "INDIVIDUAL",
+          "BUSINESS"
+        ],
+        "title": "CustomerType",
+        "type": "string"
+      },
+      "DeclaredProfile": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_monthly_credit_paise": {
+            "minimum": 0.0,
+            "title": "Expected Monthly Credit Paise",
+            "type": "integer"
+          },
+          "expected_monthly_txn_count": {
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Expected Monthly Txn Count",
+            "type": "integer"
+          },
+          "income_band": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Income Band",
+            "type": "string"
+          },
+          "occupation": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Occupation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "occupation",
+          "income_band",
+          "expected_monthly_credit_paise",
+          "expected_monthly_txn_count"
+        ],
+        "title": "DeclaredProfile",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -179,6 +421,289 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "IngestTransactionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "account_ref": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Account Ref",
+            "type": "string"
+          },
+          "amount_paise": {
+            "exclusiveMinimum": 0.0,
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "balance_after_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance After Paise"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TxnChannel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "counterparty_bank_code": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{4}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counterparty Bank Code"
+          },
+          "counterparty_identifier": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counterparty Identifier"
+          },
+          "counterparty_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CounterpartyKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Id"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Id"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/TxnDirection"
+          },
+          "ifsc": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ifsc"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "rail": {
+            "$ref": "#/components/schemas/PaymentRail"
+          },
+          "rrn": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rrn"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TxnStatus",
+            "default": "COMPLETED"
+          },
+          "txn_ref": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Txn Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "txn_ref",
+          "occurred_at",
+          "rail",
+          "direction",
+          "account_ref",
+          "amount_paise"
+        ],
+        "title": "IngestTransactionRequest",
+        "type": "object"
+      },
+      "IngestTransactionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "created",
+              "duplicate"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "transaction_id": {
+            "format": "uuid",
+            "title": "Transaction Id",
+            "type": "string"
+          },
+          "txn_ref": {
+            "title": "Txn Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "transaction_id",
+          "txn_ref",
+          "status"
+        ],
+        "title": "IngestTransactionResponse",
+        "type": "object"
+      },
+      "KycRiskCategory": {
+        "enum": [
+          "LOW",
+          "MEDIUM",
+          "HIGH"
+        ],
+        "title": "KycRiskCategory",
+        "type": "string"
+      },
+      "Language": {
+        "enum": [
+          "en",
+          "hi",
+          "bn"
+        ],
+        "title": "Language",
+        "type": "string"
+      },
+      "LiquidityEventKind": {
+        "enum": [
+          "FD_PREMATURE_CLOSURE",
+          "RD_PREMATURE_CLOSURE",
+          "LOAN_TOPUP",
+          "OVERDRAFT_DRAWDOWN",
+          "INSURANCE_SURRENDER",
+          "MF_REDEMPTION"
+        ],
+        "title": "LiquidityEventKind",
+        "type": "string"
+      },
+      "LiquidityEventRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "account_ref": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Ref"
+          },
+          "amount_paise": {
+            "exclusiveMinimum": 0.0,
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "customer_ref": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Customer Ref",
+            "type": "string"
+          },
+          "ifsc": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ifsc"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LiquidityEventKind"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "customer_ref",
+          "kind",
+          "amount_paise",
+          "occurred_at"
+        ],
+        "title": "LiquidityEventRequest",
+        "type": "object"
+      },
+      "LiquidityEventResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "liquidity_event_id": {
+            "format": "uuid",
+            "title": "Liquidity Event Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "liquidity_event_id"
+        ],
+        "title": "LiquidityEventResponse",
         "type": "object"
       },
       "MeResponse": {
@@ -265,6 +790,148 @@
         "title": "MembershipResponse",
         "type": "object"
       },
+      "MobileRiskBulkRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MobileRiskEntry"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "MobileRiskBulkRequest",
+        "type": "object"
+      },
+      "MobileRiskEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "level": {
+            "$ref": "#/components/schemas/MobileRiskLevel"
+          },
+          "listed_at": {
+            "format": "date-time",
+            "title": "Listed At",
+            "type": "string"
+          },
+          "mobile": {
+            "maxLength": 24,
+            "minLength": 8,
+            "title": "Mobile",
+            "type": "string"
+          },
+          "source": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mobile",
+          "level",
+          "source",
+          "listed_at"
+        ],
+        "title": "MobileRiskEntry",
+        "type": "object"
+      },
+      "MobileRiskLevel": {
+        "enum": [
+          "MEDIUM",
+          "HIGH",
+          "VERY_HIGH"
+        ],
+        "title": "MobileRiskLevel",
+        "type": "string"
+      },
+      "PaymentRail": {
+        "enum": [
+          "UPI",
+          "IMPS",
+          "NEFT",
+          "RTGS",
+          "INTRA",
+          "ATM_CASH",
+          "CARD_POS",
+          "CARD_ECOM"
+        ],
+        "title": "PaymentRail",
+        "type": "string"
+      },
+      "RevokedMobileBulkRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RevokedMobileEntry"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "RevokedMobileBulkRequest",
+        "type": "object"
+      },
+      "RevokedMobileEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "mobile": {
+            "maxLength": 24,
+            "minLength": 8,
+            "title": "Mobile",
+            "type": "string"
+          },
+          "revoked_at": {
+            "format": "date-time",
+            "title": "Revoked At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mobile",
+          "revoked_at"
+        ],
+        "title": "RevokedMobileEntry",
+        "type": "object"
+      },
+      "RiskFeedBulkResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "upserted": {
+            "title": "Upserted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "upserted"
+        ],
+        "title": "RiskFeedBulkResponse",
+        "type": "object"
+      },
       "Role": {
         "enum": [
           "ANALYST",
@@ -286,6 +953,233 @@
         ],
         "title": "TenantKind",
         "type": "string"
+      },
+      "TxnChannel": {
+        "enum": [
+          "MOBILE_APP",
+          "NET_BANKING",
+          "BRANCH",
+          "ATM",
+          "POS",
+          "API"
+        ],
+        "title": "TxnChannel",
+        "type": "string"
+      },
+      "TxnDirection": {
+        "enum": [
+          "DEBIT",
+          "CREDIT"
+        ],
+        "title": "TxnDirection",
+        "type": "string"
+      },
+      "TxnStatus": {
+        "enum": [
+          "COMPLETED",
+          "REVERSED",
+          "FAILED"
+        ],
+        "title": "TxnStatus",
+        "type": "string"
+      },
+      "UpsertAccountRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "account_number": {
+            "maxLength": 36,
+            "minLength": 4,
+            "title": "Account Number",
+            "type": "string"
+          },
+          "account_type": {
+            "$ref": "#/components/schemas/AccountType"
+          },
+          "balance_as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance As Of"
+          },
+          "balance_paise": {
+            "default": 0,
+            "title": "Balance Paise",
+            "type": "integer"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "customer_ref": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Customer Ref",
+            "type": "string"
+          },
+          "declared_profile": {
+            "$ref": "#/components/schemas/DeclaredProfile"
+          },
+          "ifsc": {
+            "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$",
+            "title": "Ifsc",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AccountStatus",
+            "default": "ACTIVE"
+          }
+        },
+        "required": [
+          "customer_ref",
+          "ifsc",
+          "account_number",
+          "account_type",
+          "opened_at",
+          "declared_profile"
+        ],
+        "title": "UpsertAccountRequest",
+        "type": "object"
+      },
+      "UpsertAccountResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "ifsc": {
+            "title": "Ifsc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "ifsc",
+          "created"
+        ],
+        "title": "UpsertAccountResponse",
+        "type": "object"
+      },
+      "UpsertCustomerRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "birth_year": {
+            "anyOf": [
+              {
+                "maximum": 2100.0,
+                "minimum": 1900.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Birth Year"
+          },
+          "customer_type": {
+            "$ref": "#/components/schemas/CustomerType"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "full_name": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Full Name",
+            "type": "string"
+          },
+          "is_person_with_disability": {
+            "default": false,
+            "title": "Is Person With Disability",
+            "type": "boolean"
+          },
+          "kyc_risk_category": {
+            "$ref": "#/components/schemas/KycRiskCategory",
+            "default": "LOW"
+          },
+          "mobile": {
+            "anyOf": [
+              {
+                "maxLength": 24,
+                "minLength": 8,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mobile"
+          },
+          "preferred_language": {
+            "$ref": "#/components/schemas/Language",
+            "default": "en"
+          }
+        },
+        "required": [
+          "customer_type",
+          "full_name"
+        ],
+        "title": "UpsertCustomerRequest",
+        "type": "object"
+      },
+      "UpsertCustomerResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "customer_id": {
+            "format": "uuid",
+            "title": "Customer Id",
+            "type": "string"
+          },
+          "external_ref": {
+            "title": "External Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "customer_id",
+          "external_ref",
+          "created"
+        ],
+        "title": "UpsertCustomerResponse",
+        "type": "object"
       },
       "UpsertMembershipRequest": {
         "additionalProperties": false,
@@ -434,6 +1328,110 @@
         "summary": "Metrics",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/v1/accounts/{account_ref}": {
+      "put": {
+        "operationId": "upsert_account_v1_accounts__account_ref__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_ref",
+            "required": true,
+            "schema": {
+              "title": "Account Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertAccountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpsertAccountResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upsert Account",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/v1/accounts/{account_ref}/vpas": {
+      "post": {
+        "operationId": "add_vpa_v1_accounts__account_ref__vpas_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_ref",
+            "required": true,
+            "schema": {
+              "title": "Account Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddVpaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddVpaResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Vpa",
+        "tags": [
+          "ingest"
         ]
       }
     },
@@ -613,6 +1611,181 @@
         ]
       }
     },
+    "/v1/admin/risk-feeds/mobile": {
+      "post": {
+        "operationId": "ingest_mobile_risk_v1_admin_risk_feeds_mobile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MobileRiskBulkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskFeedBulkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Mobile Risk",
+        "tags": [
+          "risk-feeds"
+        ]
+      }
+    },
+    "/v1/admin/risk-feeds/revoked-mobiles": {
+      "post": {
+        "operationId": "ingest_revoked_mobiles_v1_admin_risk_feeds_revoked_mobiles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokedMobileBulkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskFeedBulkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Revoked Mobiles",
+        "tags": [
+          "risk-feeds"
+        ]
+      }
+    },
+    "/v1/customers/{external_ref}": {
+      "put": {
+        "operationId": "upsert_customer_v1_customers__external_ref__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "external_ref",
+            "required": true,
+            "schema": {
+              "title": "External Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertCustomerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpsertCustomerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upsert Customer",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/v1/liquidity-events": {
+      "post": {
+        "operationId": "record_liquidity_event_v1_liquidity_events_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiquidityEventRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiquidityEventResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Liquidity Event",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
     "/v1/me": {
       "get": {
         "description": "Return authenticated principal identity, tenant context, roles, and permissions.",
@@ -632,6 +1805,88 @@
         "summary": "Get Me",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/transactions": {
+      "post": {
+        "operationId": "ingest_transaction_v1_transactions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestTransactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestTransactionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Transaction",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/v1/transactions:batch": {
+      "post": {
+        "operationId": "ingest_transactions_batch_v1_transactions_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchTransactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchTransactionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Transactions Batch",
+        "tags": [
+          "ingest"
         ]
       }
     },

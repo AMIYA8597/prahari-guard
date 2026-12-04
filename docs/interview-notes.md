@@ -23,7 +23,9 @@
 - Route-class GCRA rate limiting (`429` + `RateLimit-*` + `Retry-After`) and S9.17 `Idempotency-Key` state (`ACQUIRED`/`REPLAY`/`CONFLICT`/`IN_PROGRESS`) protect mutating endpoints while cross-tenant object references return `404`.
 
 ## Phase B4 — Ingestion APIs
-- *(To be completed in B4)*
+- Customers, accounts, VPAs, and transactions normalise identifiers via domain-consistent canonicalization and store only AES-256-GCM ciphertexts (`keyring`) plus keyed HMAC-SHA256 blind indexes (`BlindIndexer`) — plaintext PII never touches Postgres columns or structured logs.
+- Liquidity events (`balance_delta`) apply row-level pessimistic locking (`SELECT ... FOR UPDATE`), advance `accounts.current_balance_paise` strictly via integer paise arithmetic, and emit non-blocking `mule.features.update` outbox jobs.
+- Batch transaction ingestion deduplicates idempotently on `(tenant_id, ext_txn_id)` with `ON CONFLICT DO NOTHING` semantics, enforcing declared limits (`max 500`) and writing corresponding audit trail rows cleanly inside `tenant_tx`.
 
 ## Phase B5 — Online feature store
 - *(To be completed in B5)*

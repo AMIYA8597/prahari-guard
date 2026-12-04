@@ -11,8 +11,15 @@ from sqlalchemy import select
 from prahari.adapters.db import tables
 from prahari.adapters.db.engine import create_db_engine
 from prahari.adapters.db.repositories.auth_repo import PostgresAuthRepository
+from prahari.adapters.db.repositories.ingest_repo import PostgresIngestRepository
 from prahari.adapters.db.uow import platform_tx
 from prahari.application.admin_auth import IssueApiClientInput, issue_api_client
+from prahari.application.ingest.seeder import (
+    SeedBankConfig,
+    SeedBankSummary,
+    seed_bank_through_ingest,
+)
+from prahari.application.ingest.service import IngestService
 from prahari.core.clock import SystemClock
 from prahari.settings import get_settings
 
@@ -86,3 +93,59 @@ def api_client_create(
     typer.echo(f"client_id={client_id}")
     typer.echo(f"api_key={api_key}")
     typer.echo(f"signing_secret_b64={secret_b64}")
+
+
+async def _seed_bank_async(
+    *,
+    tenant_code: str,
+    customers_count: int,
+    seed: int,
+) -> SeedBankSummary:
+    settings = get_settings()
+    engine = create_db_engine(settings)
+    try:
+        async with platform_tx(engine) as conn:
+            row = (
+                await conn.execute(
+                    select(tables.tenants.c.id, tables.tenants.c.bank_code).where(
+                        tables.tenants.c.code == tenant_code.upper()
+                    )
+                )
+            ).first()
+            if row is None or not row.bank_code:
+                msg = f"Unknown bank tenant code: {tenant_code}"
+                raise typer.BadParameter(msg)
+            tenant_id = UUID(str(row.id))
+            bank_code = str(row.bank_code)
+
+        svc = IngestService(
+            repo=PostgresIngestRepository(engine),
+            settings=settings,
+            clock=SystemClock(),
+        )
+        return await seed_bank_through_ingest(
+            service=svc,
+            cfg=SeedBankConfig(
+                tenant_id=tenant_id,
+                tenant_code=tenant_code.upper(),
+                bank_code=bank_code,
+                customers_count=customers_count,
+                seed=seed,
+            ),
+        )
+    finally:
+        await engine.dispose()
+
+
+@app.command("seed-bank")
+def seed_bank(
+    tenant: str = typer.Option(..., "--tenant", help="Bank tenant code, e.g. PRBA"),
+    customers: int = typer.Option(500, "--customers", min=1, max=10_000, help="Customers to seed"),
+    seed: int = typer.Option(42, "--seed", help="Deterministic PRNG seed"),
+) -> None:
+    """Seed deterministic synthetic customers, accounts, and VPAs through IngestService."""
+    summary = asyncio.run(_seed_bank_async(tenant_code=tenant, customers_count=customers, seed=seed))
+    typer.echo(
+        f"Seeded tenant={summary.tenant_code} customers={summary.customers} "
+        f"accounts={summary.accounts} vpas={summary.vpas}"
+    )

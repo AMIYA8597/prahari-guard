@@ -83,3 +83,21 @@ Interview notes:
 - Pre-tenant auth queries run through least-privilege `SECURITY DEFINER` SQL functions (`search_path = ''`) while all post-auth queries run inside RLS-enforced `tenant_tx`.
 - Canonical request signing (`SignedClient`) + Redis/Postgres nonces + GCRA rate limiting + transactional idempotency provide consistent replay and abuse protection across machine endpoints.
 Next: B4
+
+## Phase B4 report — Ingestion APIs
+Plan followed: yes (implemented ingestion DTOs with `extra="forbid"`, `ports/ingest.py`, `PostgresIngestRepository`, `IngestService`, deterministic synthetic `seed_bank_through_ingest` using `faker.random`, `/v1/customers:upsert`, `/v1/accounts:upsert`, `/v1/vpas:add`, `/v1/accounts/{account_id}/liquidity-events`, `/v1/transactions:batch`, `/v1/admin/risk-feeds/negative-lists:import`, CLI `prahari seed-bank`, API tests, and Postgres RLS integration tests awaiting Docker Desktop)
+Done:
+- Implemented `api/schemas/ingest.py` with strict `ConfigDict(extra="forbid")`, regex/range validation, and integer paise (`Paise`) bounds.
+- Implemented `ports/ingest.py`, `adapters/db/repositories/ingest_repo.py` (`PostgresIngestRepository`), `application/ingest/service.py` (`IngestService`), and `application/ingest/seeder.py` (`seed_bank_through_ingest`).
+- Implemented `api/v1/ingest.py` and `api/v1/admin_risk_feeds.py`, mounted them in `main.py`, and added `prahari seed-bank` in `cli/app.py`.
+- Replaced `random.Random` in `seeder.py` with `faker.random` so Bandit passes with zero suppressions.
+Files created/changed: `backend/src/prahari/api/schemas/ingest.py`, `backend/src/prahari/ports/ingest.py`, `backend/src/prahari/adapters/db/repositories/ingest_repo.py`, `backend/src/prahari/application/ingest/__init__.py`, `backend/src/prahari/application/ingest/service.py`, `backend/src/prahari/application/ingest/seeder.py`, `backend/src/prahari/api/v1/ingest.py`, `backend/src/prahari/api/v1/admin_risk_feeds.py`, `backend/src/prahari/cli/app.py`, `backend/src/prahari/main.py`, `backend/tests/factories/ingest_fakes.py`, `backend/tests/api/test_ingest.py`, `backend/tests/integration/test_ingest_db.py`, `docs/openapi.json`, `docs/interview-notes.md`, `docs/progress.md`
+Commands run and results: lint=ok (ruff format-check + ruff check passed on 86 files), mypy=ok (`mypy --strict src` 0 issues in 61 files), unit+property+api=54 passed (22 unit/property + 32 api), integration=0 run (14 deselected; awaiting Docker Desktop), sec=ok (bandit 0 issues, pip-audit 0 vulnerabilities), coverage domain=100.00% overall=85.85%
+Key tests added: `test_customer_account_vpa_ingestion_encrypts_pii_and_respects_idempotency`, `test_liquidity_event_updates_balance_and_queues_mule_job_with_404_cross_tenant`, `test_transaction_batch_deduplicates_ext_txn_ids_and_enforces_limit`, `test_negative_list_import_requires_admin_and_hashes_entries`, `test_ingest_roundtrip_rls_and_outbox_with_real_postgres`
+Open issues / risks:
+- `test_ingest_db.py` (alongside B1/B2/B3 integration tests) requires Docker Desktop running (`poe db-start; poe db-reset; poe test-int`).
+Interview notes:
+- Customers, accounts, VPAs, and transactions normalise identifiers consistently and store only AES-256-GCM ciphertexts plus keyed HMAC-SHA256 blind indexes.
+- Liquidity events lock target account rows (`SELECT ... FOR UPDATE`), update `current_balance_paise` in integer paise, and enqueue non-blocking `mule.features.update` outbox work.
+- Batch transaction ingestion deduplicates on `(tenant_id, ext_txn_id)` while recording an immutable audit entry in the same `tenant_tx`.
+Next: B5
