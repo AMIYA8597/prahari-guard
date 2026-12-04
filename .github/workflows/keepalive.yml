@@ -1,0 +1,19 @@
+name: Supabase Free Tier Keepalive
+
+on:
+  schedule:
+    - cron: "0 6 */3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keepalive:
+    if: ${{ vars.PRAHARI_HEALTH_URL != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping live health endpoint
+        env:
+          HEALTH_URL: ${{ vars.PRAHARI_HEALTH_URL }}
+        run: curl -fsS "$HEALTH_URL"

@@ -12,7 +12,9 @@ from prahari.adapters.db import tables
 from prahari.adapters.db.engine import create_db_engine
 from prahari.adapters.db.repositories.auth_repo import PostgresAuthRepository
 from prahari.adapters.db.repositories.ingest_repo import PostgresIngestRepository
+from prahari.adapters.db.repositories.workers_repo import PostgresJobQueueRepository
 from prahari.adapters.db.uow import platform_tx
+from prahari.adapters.notify.webhook import WebhookSender
 from prahari.application.admin_auth import IssueApiClientInput, issue_api_client
 from prahari.application.ingest.seeder import (
     SeedBankConfig,
@@ -22,10 +24,16 @@ from prahari.application.ingest.seeder import (
 from prahari.application.ingest.service import IngestService
 from prahari.core.clock import SystemClock
 from prahari.settings import get_settings
+from prahari.workers.handlers.builtin import WorkerDeps, build_default_handlers
+from prahari.workers.runner import WorkerRuntime
 
 app = typer.Typer(name="prahari", help="PRAHARI operations and developer CLI.", no_args_is_help=True)
 api_client_app = typer.Typer(name="api-client", help="Manage API machine clients.", no_args_is_help=True)
+worker_app = typer.Typer(
+    name="worker", help="Run background queue worker and sweepers.", no_args_is_help=True
+)
 app.add_typer(api_client_app, name="api-client")
+app.add_typer(worker_app, name="worker")
 
 
 @app.callback()
@@ -149,3 +157,40 @@ def seed_bank(
         f"Seeded tenant={summary.tenant_code} customers={summary.customers} "
         f"accounts={summary.accounts} vpas={summary.vpas}"
     )
+
+
+async def _run_worker_async(*, once: bool) -> None:
+    settings = get_settings()
+    engine = create_db_engine(settings, worker=True)
+    clock = SystemClock()
+    repo = PostgresJobQueueRepository(engine)
+    handlers = build_default_handlers(WorkerDeps(clock=clock, webhook_sender=WebhookSender(env=settings.ENV)))
+    runtime = WorkerRuntime(repo=repo, clock=clock, handlers=handlers)
+    try:
+        if once:
+            summary = await runtime.tick_once(batch_size=settings.WORKER_BATCH_SIZE)
+            typer.echo(
+                f"tick relayed={summary.outbox_relayed} "
+                f"claimed={summary.jobs_claimed} succeeded={summary.jobs_succeeded}"
+            )
+        else:
+            stop = asyncio.Event()
+            await runtime.run_forever(
+                stop_event=stop,
+                poll_interval_seconds=settings.WORKER_POLL_INTERVAL_MS / 1000.0,
+                batch_size=settings.WORKER_BATCH_SIZE,
+            )
+    finally:
+        await engine.dispose()
+
+
+@worker_app.command("tick")
+def worker_tick() -> None:
+    """Execute one synchronous worker & outbox relay tick."""
+    asyncio.run(_run_worker_async(once=True))
+
+
+@worker_app.command("run")
+def worker_run() -> None:
+    """Start the continuous background worker polling loop."""
+    asyncio.run(_run_worker_async(once=False))

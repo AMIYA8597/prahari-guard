@@ -29,6 +29,7 @@ from prahari.api.v1.admin_risk_feeds import router as admin_risk_feeds_router
 from prahari.api.v1.customers import router as customers_router
 from prahari.api.v1.health import router as health_router
 from prahari.api.v1.ingest import router as ingest_router
+from prahari.api.v1.internal_jobs import router as internal_jobs_router
 from prahari.api.v1.payments import router as payments_router
 from prahari.core.logging import configure_logging
 from prahari.settings import Settings, get_settings
@@ -68,6 +69,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             db_engine = getattr(app_instance.state, "db_engine", None)
             if db_engine is not None:
                 await db_engine.dispose()
+            worker_engine = getattr(app_instance.state, "worker_db_engine", None)
+            if worker_engine is not None:
+                await worker_engine.dispose()
 
     app = FastAPI(
         title="PRAHARI",
@@ -111,5 +115,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(customers_router)
     app.include_router(admin_policies_router)
     app.include_router(admin_models_router)
+    app.include_router(internal_jobs_router)
     _configure_otel(app, cfg)
     return app

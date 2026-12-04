@@ -1,0 +1,39 @@
+name: Scheduled Worker Ticker
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tick:
+    if: ${{ vars.PRAHARI_TICK_URL != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send signed tick ping
+        env:
+          TICK_URL: ${{ vars.PRAHARI_TICK_URL }}
+          TICK_SECRET: ${{ secrets.PRAHARI_TICK_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import hmac, os, urllib.request, time
+          url = os.environ["TICK_URL"]
+          secret = os.environ["TICK_SECRET"].encode("utf-8")
+          ts = str(int(time.time())).encode("utf-8")
+          sig = hmac.new(secret, ts, "sha256").hexdigest()
+          req = urllib.request.Request(
+              url,
+              data=b"{}",
+              method="POST",
+              headers={
+                  "Content-Type": "application/json",
+                  "X-Tick-Timestamp": ts.decode(),
+                  "X-Tick-Signature": sig,
+              },
+          )
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              print(resp.status, resp.read().decode())
+          PY

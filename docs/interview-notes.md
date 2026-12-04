@@ -38,7 +38,9 @@
 - `SHADOW` policies run side-by-side against live traffic logging `shadow_policy_diff` events without mutating customer responses, and policy activation enforces four-eyes maker-checker separation after offline replay simulation (`:simulate` -> `:approve` -> `:activate`).
 
 ## Phase B7 — Job queue, outbox relay, worker, scheduler
-- *(To be completed in B7)*
+- Background side effects (webhooks, notifications, audit fan-outs, mule updates) flow from business transactions through `prahari.outbox`, relayed into deduplicated `jobs` (`dedupe_key = "{event_id}:{handler}"`) via `FOR UPDATE SKIP LOCKED` and claimed under 60-second leases with expired-lease reclamation (`reclaim_expired_leases`).
+- Both Supabase `pg_cron`+`pg_net` (`ping_api_tick()`) and the backup GitHub Actions cron (`.github/workflows/ticker.yml`) authenticate to `POST /internal/jobs/tick` using `X-Tick-Timestamp` + `X-Tick-Signature` HMAC-SHA256 within ±300 s, while overdue payment sweeps stamp `effective_at = deadline` (never the sweeper's late clock time) and export `SWEEPER_LAG_SECONDS`.
+- Outbound webhook delivery validates every target URL and resolved DNS IP against SSRF blocks (`localhost`, loopback, RFC1918 private ranges, `169.254/16` metadata links, non-HTTPS outside `dev`/`test`) and signs requests with `X-Prahari-Webhook-Signature: t=<unix>,v1=<hex>`.
 
 ## Phase B8 — Mule monitoring, alerts, cases
 - *(To be completed in B8)*

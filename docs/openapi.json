@@ -2022,6 +2022,50 @@
         "title": "TenantKind",
         "type": "string"
       },
+      "TickSummaryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "jobs_claimed": {
+            "title": "Jobs Claimed",
+            "type": "integer"
+          },
+          "jobs_dead": {
+            "title": "Jobs Dead",
+            "type": "integer"
+          },
+          "jobs_retried": {
+            "title": "Jobs Retried",
+            "type": "integer"
+          },
+          "jobs_succeeded": {
+            "title": "Jobs Succeeded",
+            "type": "integer"
+          },
+          "outbox_relayed": {
+            "title": "Outbox Relayed",
+            "type": "integer"
+          },
+          "payments_swept": {
+            "title": "Payments Swept",
+            "type": "integer"
+          },
+          "reclaimed_leases": {
+            "title": "Reclaimed Leases",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reclaimed_leases",
+          "outbox_relayed",
+          "payments_swept",
+          "jobs_claimed",
+          "jobs_succeeded",
+          "jobs_retried",
+          "jobs_dead"
+        ],
+        "title": "TickSummaryResponse",
+        "type": "object"
+      },
       "TrustedConfirmRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2507,6 +2551,28 @@
         "summary": "Health Ready",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/internal/jobs/tick": {
+      "post": {
+        "description": "Authenticate internal pg_net/GitHub ticker ping and run one worker/sweeper cycle.",
+        "operationId": "trigger_tick_internal_jobs_tick_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TickSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Trigger Tick",
+        "tags": [
+          "internal"
         ]
       }
     },

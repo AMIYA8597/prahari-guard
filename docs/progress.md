@@ -136,3 +136,20 @@ Interview notes:
 - Customer self-protection controls enforce 24-hour cooling periods while payment transitions write `payment_events`, `outbox`, and hash-chained `audit_log` atomically.
 - `SHADOW` policy evaluation runs live on scoring requests and logs differences without mutating decisions, while activation enforces maker-checker approval after offline replay.
 Next: B7
+
+## Phase B7 report — Job queue, outbox relay, worker, scheduler
+Plan followed: yes (implemented `ports/workers.py`, `PostgresJobQueueRepository`, SSRF-guarded HMAC `WebhookSender`, `WorkerRuntime` with exponential backoff/jitter and lease reclamation, built-in outbox handlers, signed `/internal/jobs/tick`, CLI `prahari worker tick|run`, GitHub `ticker.yml`/`keepalive.yml`, unit/API tests, and Postgres concurrent skip-locked integration test awaiting Docker Desktop)
+Done:
+- Implemented `ports/workers.py` (`JobQueueRepository`, `JobRecord`, `EnqueueJobCmd`, `TickSummary`) and `adapters/db/repositories/workers_repo.py` (`PostgresJobQueueRepository` with `FOR UPDATE SKIP LOCKED`, `reclaim_expired_leases`, `relay_outbox`, and per-tenant RLS `sweep_due_payments` setting `effective_at = deadline`).
+- Implemented `adapters/notify/webhook.py` (`validate_webhook_url` SSRF DNS/IP/scheme guard + S10.5 `X-Prahari-Webhook-Signature`).
+- Implemented `workers/runner.py` (`WorkerRuntime`, jittered backoff capped at 900s, `JOBS_TOTAL` / `JOB_QUEUE_DEPTH` / `JOB_LAG_SECONDS`), `workers/handlers/builtin.py` (`TOPIC_SUBSCRIBERS`), `api/v1/internal_jobs.py` (`/internal/jobs/tick`), CLI `prahari worker tick|run`, and `.github/workflows/ticker.yml` + `keepalive.yml`.
+Files created/changed: `backend/src/prahari/ports/workers.py`, `backend/src/prahari/adapters/db/repositories/workers_repo.py`, `backend/src/prahari/adapters/notify/webhook.py`, `backend/src/prahari/workers/runner.py`, `backend/src/prahari/workers/handlers/builtin.py`, `backend/src/prahari/api/v1/internal_jobs.py`, `backend/src/prahari/main.py`, `backend/src/prahari/cli/app.py`, `.github/workflows/ticker.yml`, `.github/workflows/keepalive.yml`, `backend/tests/factories/workers_fakes.py`, `backend/tests/unit/test_workers_and_webhooks.py`, `backend/tests/api/test_internal_tick.py`, `backend/tests/integration/test_workers_db.py`, `docs/openapi.json`, `docs/interview-notes.md`, `docs/progress.md`
+Commands run and results: lint=ok (ruff format-check + ruff check passed on 128 files), mypy=ok (`mypy --strict src` 0 issues in 92 files), unit+property+api=83 passed (46 unit/property + 37 api), integration=0 run (18 deselected; awaiting Docker Desktop), sec=ok (bandit 0 issues, pip-audit 0 vulnerabilities), coverage domain=92.22% overall=85.90%
+Key tests added: `test_ssrf_guard_blocks_private_loopback_linklocal_and_http_in_prod`, `test_webhook_sender_signs_payload_and_delivers`, `test_outbox_relay_retry_backoff_dead_letter_and_lease_reclaim`, `test_builtin_handlers_run_forever_and_unknown_job_dead_letter`, `test_postgres_job_queue_repo_with_stub_engine`, `test_internal_tick_hmac_auth_and_sweeper_effective_at`, `test_postgres_skip_locked_concurrent_claim_and_outbox_relay`
+Open issues / risks:
+- `test_workers_db.py` (`FOR UPDATE SKIP LOCKED` concurrent Postgres claim + outbox relay) awaits Docker Desktop (`poe db-start; poe db-reset; poe test-int`).
+Interview notes:
+- `outbox` relay + `jobs` claim both use `FOR UPDATE SKIP LOCKED` and idempotent `dedupe_key`s so at-least-once background execution stays duplicate-safe across workers.
+- `POST /internal/jobs/tick` validates `X-Tick-Timestamp` + `X-Tick-Signature` compatible with Supabase `pg_net` HMAC and backup GitHub Actions cron pings, while delayed-payment sweeps record `effective_at = deadline` and track lag.
+- Outbound bank webhooks enforce strict HTTPS/DNS/IP SSRF blocking and `X-Prahari-Webhook-Signature` signing.
+Next: B8
