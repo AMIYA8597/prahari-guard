@@ -25,6 +25,16 @@
         "title": "AccountType",
         "type": "string"
       },
+      "ActorType": {
+        "enum": [
+          "USER",
+          "API_CLIENT",
+          "SYSTEM",
+          "AGENT"
+        ],
+        "title": "ActorType",
+        "type": "string"
+      },
       "AddVpaRequest": {
         "additionalProperties": false,
         "properties": {
@@ -366,12 +376,115 @@
         "title": "CreateApiClientResponse",
         "type": "object"
       },
+      "CreateModelRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Sha256"
+          },
+          "artifact_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Uri"
+          },
+          "feature_schema_version": {
+            "default": "fs-1",
+            "title": "Feature Schema Version",
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ModelFormat",
+            "default": "BUILTIN"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ModelKind"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "title": "Metrics",
+            "type": "object"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ModelStatus",
+            "default": "REGISTERED"
+          },
+          "version": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "kind"
+        ],
+        "title": "CreateModelRequest",
+        "type": "object"
+      },
       "CustomerType": {
         "enum": [
           "INDIVIDUAL",
           "BUSINESS"
         ],
         "title": "CustomerType",
+        "type": "string"
+      },
+      "CustomerWarningMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "template_id": {
+            "title": "Template Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template_id",
+          "language",
+          "text"
+        ],
+        "title": "CustomerWarningMessage",
+        "type": "object"
+      },
+      "DecisionAction": {
+        "enum": [
+          "ALLOW",
+          "WARN",
+          "DELAY",
+          "TRUSTED_CONFIRM",
+          "HOLD_FOR_REVIEW",
+          "DECLINE"
+        ],
+        "title": "DecisionAction",
         "type": "string"
       },
       "DeclaredProfile": {
@@ -602,6 +715,20 @@
           "status"
         ],
         "title": "IngestTransactionResponse",
+        "type": "object"
+      },
+      "KillSwitchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "kill_switch_on": {
+            "title": "Kill Switch On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kill_switch_on"
+        ],
+        "title": "KillSwitchRequest",
         "type": "object"
       },
       "KycRiskCategory": {
@@ -863,6 +990,509 @@
         "title": "MobileRiskLevel",
         "type": "string"
       },
+      "ModelFormat": {
+        "enum": [
+          "BUILTIN",
+          "ONNX"
+        ],
+        "title": "ModelFormat",
+        "type": "string"
+      },
+      "ModelKind": {
+        "enum": [
+          "PAYER_APP",
+          "PAYEE_MULE"
+        ],
+        "title": "ModelKind",
+        "type": "string"
+      },
+      "ModelOut": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Sha256"
+          },
+          "artifact_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Uri"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "feature_schema_version": {
+            "title": "Feature Schema Version",
+            "type": "string"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "title": "Metrics",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "promoted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promoted At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "kind",
+          "format",
+          "feature_schema_version",
+          "metrics",
+          "status",
+          "created_at"
+        ],
+        "title": "ModelOut",
+        "type": "object"
+      },
+      "ModelStatus": {
+        "enum": [
+          "REGISTERED",
+          "SHADOW",
+          "CHAMPION",
+          "RETIRED"
+        ],
+        "title": "ModelStatus",
+        "type": "string"
+      },
+      "PayeeRiskSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "band": {
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ],
+            "title": "Band",
+            "type": "string"
+          },
+          "basis": {
+            "title": "Basis",
+            "type": "string"
+          },
+          "consortium_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consortium Level"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "score",
+          "band",
+          "basis"
+        ],
+        "title": "PayeeRiskSummary",
+        "type": "object"
+      },
+      "PayerRiskSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "band": {
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ],
+            "title": "Band",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "score",
+          "band",
+          "model"
+        ],
+        "title": "PayerRiskSummary",
+        "type": "object"
+      },
+      "PaymentCancelRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "PaymentCancelRequest",
+        "type": "object"
+      },
+      "PaymentDecisionDetailOut": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/DecisionAction"
+          },
+          "amount_paise": {
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "confirm_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Expires At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "degraded": {
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "delay_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delay Seconds"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "next_deadline_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Deadline At"
+          },
+          "obligations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Obligations",
+            "type": "array"
+          },
+          "payee_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payee Score"
+          },
+          "payer_account_id": {
+            "format": "uuid",
+            "title": "Payer Account Id",
+            "type": "string"
+          },
+          "payer_customer_id": {
+            "format": "uuid",
+            "title": "Payer Customer Id",
+            "type": "string"
+          },
+          "payer_score": {
+            "title": "Payer Score",
+            "type": "number"
+          },
+          "policy_version": {
+            "title": "Policy Version",
+            "type": "string"
+          },
+          "rail": {
+            "$ref": "#/components/schemas/PaymentRail"
+          },
+          "reason_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reason Codes",
+            "type": "array"
+          },
+          "release_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PaymentState"
+          },
+          "state_changed_at": {
+            "format": "date-time",
+            "title": "State Changed At",
+            "type": "string"
+          },
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/PaymentEventOut"
+            },
+            "title": "Timeline",
+            "type": "array"
+          },
+          "txn_ref": {
+            "title": "Txn Ref",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "txn_ref",
+          "created_at",
+          "payer_account_id",
+          "payer_customer_id",
+          "amount_paise",
+          "rail",
+          "action",
+          "obligations",
+          "reason_codes",
+          "payer_score",
+          "policy_version",
+          "state",
+          "state_changed_at",
+          "degraded",
+          "version"
+        ],
+        "title": "PaymentDecisionDetailOut",
+        "type": "object"
+      },
+      "PaymentDecisionListOut": {
+        "additionalProperties": false,
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PaymentDecisionDetailOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "title": "PaymentDecisionListOut",
+        "type": "object"
+      },
+      "PaymentEventOut": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_id": {
+            "title": "Actor Id",
+            "type": "string"
+          },
+          "actor_type": {
+            "$ref": "#/components/schemas/ActorType"
+          },
+          "details": {
+            "additionalProperties": true,
+            "title": "Details",
+            "type": "object"
+          },
+          "effective_at": {
+            "format": "date-time",
+            "title": "Effective At",
+            "type": "string"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "from_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "to_state": {
+            "$ref": "#/components/schemas/PaymentState"
+          }
+        },
+        "required": [
+          "id",
+          "to_state",
+          "event",
+          "actor_type",
+          "actor_id",
+          "effective_at",
+          "recorded_at",
+          "details"
+        ],
+        "title": "PaymentEventOut",
+        "type": "object"
+      },
+      "PaymentOutcomeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "occurred_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred At"
+          },
+          "outcome": {
+            "enum": [
+              "EXECUTED",
+              "FAILED"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "rrn": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rrn"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "PaymentOutcomeRequest",
+        "type": "object"
+      },
       "PaymentRail": {
         "enum": [
           "UPI",
@@ -876,6 +1506,149 @@
         ],
         "title": "PaymentRail",
         "type": "string"
+      },
+      "PaymentReviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "RELEASE",
+              "DECLINE"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 512,
+            "minLength": 5,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "reason"
+        ],
+        "title": "PaymentReviewRequest",
+        "type": "object"
+      },
+      "PaymentState": {
+        "enum": [
+          "APPROVED",
+          "DELAYED",
+          "AWAITING_TRUSTED_CONFIRMATION",
+          "UNDER_REVIEW",
+          "DECLINED",
+          "CANCELLED",
+          "EXPIRED",
+          "EXECUTED",
+          "FAILED"
+        ],
+        "title": "PaymentState",
+        "type": "string"
+      },
+      "PolicyOut": {
+        "additionalProperties": false,
+        "properties": {
+          "activated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activated At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "content": {
+            "additionalProperties": true,
+            "title": "Content",
+            "type": "object"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "format": "uuid",
+            "title": "Created By",
+            "type": "string"
+          },
+          "simulation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Simulation"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PolicyStatus"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "content",
+          "content_hash",
+          "status",
+          "created_by",
+          "created_at"
+        ],
+        "title": "PolicyOut",
+        "type": "object"
+      },
+      "PolicyStatus": {
+        "enum": [
+          "DRAFT",
+          "PENDING_APPROVAL",
+          "SHADOW",
+          "ACTIVE",
+          "RETIRED"
+        ],
+        "title": "PolicyStatus",
+        "type": "string"
+      },
+      "PolicyUpsertRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "additionalProperties": true,
+            "title": "Content",
+            "type": "object"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "PolicyUpsertRequest",
+        "type": "object"
       },
       "RevokedMobileBulkRequest": {
         "additionalProperties": false,
@@ -945,6 +1718,301 @@
         "title": "Role",
         "type": "string"
       },
+      "ScorePayeeRef": {
+        "additionalProperties": false,
+        "properties": {
+          "account_number": {
+            "anyOf": [
+              {
+                "maxLength": 34,
+                "minLength": 4,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Number"
+          },
+          "ifsc": {
+            "anyOf": [
+              {
+                "maxLength": 11,
+                "minLength": 11,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ifsc"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CounterpartyKind"
+          },
+          "mobile": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "minLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mobile"
+          },
+          "verified_merchant": {
+            "default": false,
+            "title": "Verified Merchant",
+            "type": "boolean"
+          },
+          "vpa": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vpa"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ScorePayeeRef",
+        "type": "object"
+      },
+      "ScorePayerRef": {
+        "additionalProperties": false,
+        "properties": {
+          "account_ref": {
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Account Ref",
+            "type": "string"
+          },
+          "customer_ref": {
+            "maxLength": 128,
+            "minLength": 2,
+            "title": "Customer Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_ref",
+          "customer_ref"
+        ],
+        "title": "ScorePayerRef",
+        "type": "object"
+      },
+      "ScorePaymentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_paise": {
+            "maximum": 1000000000000.0,
+            "minimum": 1.0,
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/TxnChannel",
+            "default": "MOBILE_APP"
+          },
+          "initiated_at": {
+            "format": "date-time",
+            "title": "Initiated At",
+            "type": "string"
+          },
+          "payee": {
+            "$ref": "#/components/schemas/ScorePayeeRef"
+          },
+          "payer": {
+            "$ref": "#/components/schemas/ScorePayerRef"
+          },
+          "rail": {
+            "$ref": "#/components/schemas/PaymentRail"
+          },
+          "session": {
+            "$ref": "#/components/schemas/ScoreSessionSignals"
+          },
+          "txn_ref": {
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Txn Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "txn_ref",
+          "rail",
+          "initiated_at",
+          "payer",
+          "payee",
+          "amount_paise"
+        ],
+        "title": "ScorePaymentRequest",
+        "type": "object"
+      },
+      "ScorePaymentResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/DecisionAction"
+          },
+          "confirm_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Expires At"
+          },
+          "customer_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomerWarningMessage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision_id": {
+            "format": "uuid",
+            "title": "Decision Id",
+            "type": "string"
+          },
+          "degraded": {
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "delay_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delay Seconds"
+          },
+          "obligations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Obligations",
+            "type": "array"
+          },
+          "payee_risk": {
+            "$ref": "#/components/schemas/PayeeRiskSummary"
+          },
+          "payer_risk": {
+            "$ref": "#/components/schemas/PayerRiskSummary"
+          },
+          "policy_version": {
+            "title": "Policy Version",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "release_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release At"
+          },
+          "server_latency_ms": {
+            "title": "Server Latency Ms",
+            "type": "number"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PaymentState"
+          }
+        },
+        "required": [
+          "decision_id",
+          "action",
+          "state",
+          "obligations",
+          "payer_risk",
+          "payee_risk",
+          "reasons",
+          "policy_version",
+          "degraded",
+          "server_latency_ms"
+        ],
+        "title": "ScorePaymentResponse",
+        "type": "object"
+      },
+      "ScoreSessionSignals": {
+        "additionalProperties": false,
+        "properties": {
+          "call_duration_seconds": {
+            "default": 0,
+            "maximum": 86400.0,
+            "minimum": 0.0,
+            "title": "Call Duration Seconds",
+            "type": "integer"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Id"
+          },
+          "new_device": {
+            "default": false,
+            "title": "New Device",
+            "type": "boolean"
+          },
+          "on_active_call": {
+            "default": false,
+            "title": "On Active Call",
+            "type": "boolean"
+          },
+          "remote_access_app_present": {
+            "default": false,
+            "title": "Remote Access App Present",
+            "type": "boolean"
+          },
+          "screen_share_active": {
+            "default": false,
+            "title": "Screen Share Active",
+            "type": "boolean"
+          }
+        },
+        "title": "ScoreSessionSignals",
+        "type": "object"
+      },
       "TenantKind": {
         "enum": [
           "BANK",
@@ -953,6 +2021,93 @@
         ],
         "title": "TenantKind",
         "type": "string"
+      },
+      "TrustedConfirmRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmer_mobile": {
+            "maxLength": 16,
+            "minLength": 10,
+            "title": "Confirmer Mobile",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "CONFIRM",
+              "REJECT"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "decision",
+          "confirmer_mobile"
+        ],
+        "title": "TrustedConfirmRequest",
+        "type": "object"
+      },
+      "TrustedContactOut": {
+        "additionalProperties": false,
+        "properties": {
+          "effective_from": {
+            "format": "date-time",
+            "title": "Effective From",
+            "type": "string"
+          },
+          "set_at": {
+            "format": "date-time",
+            "title": "Set At",
+            "type": "string"
+          },
+          "trusted_contact_id": {
+            "format": "uuid",
+            "title": "Trusted Contact Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trusted_contact_id",
+          "set_at",
+          "effective_from"
+        ],
+        "title": "TrustedContactOut",
+        "type": "object"
+      },
+      "TrustedContactRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "mobile": {
+            "maxLength": 16,
+            "minLength": 10,
+            "title": "Mobile",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "mobile"
+        ],
+        "title": "TrustedContactRequest",
+        "type": "object"
       },
       "TxnChannel": {
         "enum": [
@@ -1250,6 +2405,50 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WhitelistPayeeOut": {
+        "additionalProperties": false,
+        "properties": {
+          "whitelist_effective_at": {
+            "format": "date-time",
+            "title": "Whitelist Effective At",
+            "type": "string"
+          },
+          "whitelisted_at": {
+            "format": "date-time",
+            "title": "Whitelisted At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "whitelisted_at",
+          "whitelist_effective_at"
+        ],
+        "title": "WhitelistPayeeOut",
+        "type": "object"
+      },
+      "WhitelistPayeeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "payee_identifier": {
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Payee Identifier",
+            "type": "string"
+          },
+          "payer_account_ref": {
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Payer Account Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payer_account_ref",
+          "payee_identifier"
+        ],
+        "title": "WhitelistPayeeRequest",
         "type": "object"
       }
     }
@@ -1611,6 +2810,397 @@
         ]
       }
     },
+    "/v1/admin/models": {
+      "get": {
+        "operationId": "list_models_v1_admin_models_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ModelOut"
+                  },
+                  "title": "Response List Models V1 Admin Models Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Models",
+        "tags": [
+          "admin-models"
+        ]
+      },
+      "post": {
+        "operationId": "register_model_v1_admin_models_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateModelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Model",
+        "tags": [
+          "admin-models"
+        ]
+      }
+    },
+    "/v1/admin/models/{model_id}:promote": {
+      "post": {
+        "operationId": "promote_model_v1_admin_models__model_id__promote_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Promote Model",
+        "tags": [
+          "admin-models"
+        ]
+      }
+    },
+    "/v1/admin/policies": {
+      "get": {
+        "operationId": "list_policies_v1_admin_policies_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PolicyOut"
+                  },
+                  "title": "Response List Policies V1 Admin Policies Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Policies",
+        "tags": [
+          "admin-policies"
+        ]
+      },
+      "post": {
+        "operationId": "create_policy_draft_v1_admin_policies_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyUpsertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Policy Draft",
+        "tags": [
+          "admin-policies"
+        ]
+      }
+    },
+    "/v1/admin/policies/{version}": {
+      "put": {
+        "operationId": "update_policy_draft_v1_admin_policies__version__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyUpsertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Policy Draft",
+        "tags": [
+          "admin-policies"
+        ]
+      }
+    },
+    "/v1/admin/policies/{version}:activate": {
+      "post": {
+        "operationId": "activate_policy_v1_admin_policies__version__activate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate Policy",
+        "tags": [
+          "admin-policies"
+        ]
+      }
+    },
+    "/v1/admin/policies/{version}:approve": {
+      "post": {
+        "operationId": "approve_policy_v1_admin_policies__version__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Policy",
+        "tags": [
+          "admin-policies"
+        ]
+      }
+    },
+    "/v1/admin/policies/{version}:shadow": {
+      "post": {
+        "operationId": "shadow_policy_v1_admin_policies__version__shadow_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Shadow Policy",
+        "tags": [
+          "admin-policies"
+        ]
+      }
+    },
+    "/v1/admin/policies/{version}:simulate": {
+      "post": {
+        "operationId": "simulate_policy_v1_admin_policies__version__simulate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Simulate Policy",
+        "tags": [
+          "admin-policies"
+        ]
+      }
+    },
     "/v1/admin/risk-feeds/mobile": {
       "post": {
         "operationId": "ingest_mobile_risk_v1_admin_risk_feeds_mobile_post",
@@ -1690,6 +3280,212 @@
         "summary": "Ingest Revoked Mobiles",
         "tags": [
           "risk-feeds"
+        ]
+      }
+    },
+    "/v1/customers/{customer_ref}/controls": {
+      "put": {
+        "description": "Toggle customer digital payment kill switch.",
+        "operationId": "update_customer_controls_v1_customers__customer_ref__controls_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_ref",
+            "required": true,
+            "schema": {
+              "title": "Customer Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KillSwitchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Customer Controls V1 Customers  Customer Ref  Controls Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Customer Controls",
+        "tags": [
+          "customers"
+        ]
+      }
+    },
+    "/v1/customers/{customer_ref}/payees/whitelist": {
+      "post": {
+        "description": "Whitelist a payee identifier with 24h cooling period.",
+        "operationId": "whitelist_payee_v1_customers__customer_ref__payees_whitelist_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_ref",
+            "required": true,
+            "schema": {
+              "title": "Customer Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhitelistPayeeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhitelistPayeeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Whitelist Payee",
+        "tags": [
+          "customers"
+        ]
+      }
+    },
+    "/v1/customers/{customer_ref}/trusted-contact": {
+      "delete": {
+        "description": "Revoke the customer's active trusted contact immediately.",
+        "operationId": "revoke_trusted_contact_v1_customers__customer_ref__trusted_contact_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_ref",
+            "required": true,
+            "schema": {
+              "title": "Customer Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Revoke Trusted Contact V1 Customers  Customer Ref  Trusted Contact Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Trusted Contact",
+        "tags": [
+          "customers"
+        ]
+      },
+      "put": {
+        "description": "Enroll or replace a customer's trusted contact (effective after 24h cooling period).",
+        "operationId": "set_trusted_contact_v1_customers__customer_ref__trusted_contact_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_ref",
+            "required": true,
+            "schema": {
+              "title": "Customer Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustedContactRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustedContactOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Trusted Contact",
+        "tags": [
+          "customers"
         ]
       }
     },
@@ -1805,6 +3601,386 @@
         "summary": "Get Me",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/payments": {
+      "get": {
+        "description": "Keyset-paginated list of payment decisions for the authenticated tenant.",
+        "operationId": "list_payments_v1_payments_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PaymentState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentDecisionListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Payments",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/v1/payments/score": {
+      "post": {
+        "description": "Score outgoing payment synchronously (idempotent on `txn_ref`).",
+        "operationId": "score_payment_v1_payments_score_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScorePaymentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScorePaymentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Score Payment",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/v1/payments/{decision_id}": {
+      "get": {
+        "description": "Fetch a single payment decision and its chronological state timeline (`404` cross-tenant).",
+        "operationId": "get_payment_v1_payments__decision_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Decision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentDecisionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Payment",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/v1/payments/{decision_id}/cancel": {
+      "post": {
+        "description": "Cancel a `DELAYED` payment before `release_at`.",
+        "operationId": "cancel_delayed_payment_v1_payments__decision_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Decision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentCancelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentDecisionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Delayed Payment",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/v1/payments/{decision_id}/outcome": {
+      "post": {
+        "description": "Record rail settlement outcome (`EXECUTED` / `FAILED`) from `APPROVED`.",
+        "operationId": "record_payment_outcome_v1_payments__decision_id__outcome_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Decision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentOutcomeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentDecisionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Payment Outcome",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/v1/payments/{decision_id}/review": {
+      "post": {
+        "description": "Analyst decision (`RELEASE` or `DECLINE`) on a held payment under review.",
+        "operationId": "review_payment_v1_payments__decision_id__review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Decision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentDecisionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Payment",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/v1/payments/{decision_id}/trusted-confirmation": {
+      "post": {
+        "description": "Confirm or reject a payment awaiting trusted-person verification.",
+        "operationId": "submit_trusted_confirmation_v1_payments__decision_id__trusted_confirmation_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Decision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustedConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentDecisionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Trusted Confirmation",
+        "tags": [
+          "payments"
         ]
       }
     },

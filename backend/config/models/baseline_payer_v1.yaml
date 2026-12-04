@@ -1,0 +1,25 @@
+name: baseline_payer
+version: 1.0.0
+kind: PAYER_APP
+feature_schema_version: fs-1
+note: "Hand-set heuristic prior for Layer 1 demo. Not learned; replaced by Layer 2 champion."
+intercept: -3.2
+weights:
+  first_time_payee: 0.9
+  amount_z_ge_3: 1.1
+  liquidity_event_72h: 1.4
+  on_active_call: 1.6
+  screen_share_active: 1.2
+  remote_access_app: 1.0
+  new_device: 0.6
+  night_time: 0.4
+  senior_high_value: 0.8
+  high_velocity_1h: 0.7
+  many_new_payees_7d: 0.6
+  cumulative_outflow_24h_high: 0.8
+indicator_thresholds:
+  high_velocity_1h_count: 4
+  many_new_payees_7d: 3
+  cumulative_outflow_24h_multiple: 5
+  senior_age: 70
+  senior_high_value_paise: 5000000

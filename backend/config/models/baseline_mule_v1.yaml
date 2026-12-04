@@ -1,0 +1,22 @@
+name: baseline_mule
+version: 1.0.0
+kind: PAYEE_MULE
+feature_schema_version: fs-1
+note: "Hand-set heuristic prior for Layer 1 mule monitoring. Not learned; replaced by Layer 2."
+intercept: -3.5
+weights:
+  account_young_30d: 0.9
+  fan_in_ge_5_24h: 1.0
+  multi_bank_ge_3_24h: 0.8
+  pass_through_ge_0_8: 1.5
+  median_dwell_le_30m: 1.0
+  declared_ratio_ge_5: 1.2
+  dormant_reactivated: 0.9
+  new_device_before_burst: 0.6
+indicator_thresholds:
+  account_young_days: 30
+  fan_in_24h: 5
+  multi_bank_24h: 3
+  pass_through_ratio_1h: 0.8
+  median_dwell_minutes: 30.0
+  declared_ratio_30d: 5.0

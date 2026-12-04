@@ -1,0 +1,111 @@
+policy_version: "2026.12.0"
+description: "Default policy aligned with RBI APP discussion-paper options; thresholds are demo heuristics"
+thresholds:
+  warn_payer_score: 0.55
+  warn_payee_score: 0.60
+  review_payer_score: 0.90
+  review_payee_score: 0.85
+  app_lag_min_paise: 1000000
+  app_lag_seconds: 3600
+  trusted_person_min_paise: 5000000
+  trusted_person_min_age: 70
+  confirm_ttl_seconds: 1800
+  degraded_allow_below_paise: 1000000
+rules:
+  - id: R001_KILL_SWITCH
+    when:
+      fact: customer.kill_switch_on
+      op: eq
+      value: true
+    then:
+      action: DECLINE
+      reasons:
+        - CUSTOMER_KILL_SWITCH
+  - id: R002_PAYEE_CONFIRMED_OR_REVOKED
+    when:
+      any:
+        - fact: payee.consortium_level
+          op: eq
+          value: CONFIRMED_MULE
+        - fact: payee.revoked_mobile
+          op: eq
+          value: true
+    then:
+      action: HOLD_FOR_REVIEW
+      reasons:
+        - PAYEE_CONSORTIUM_CONFIRMED
+  - id: R003_HIGH_COMBINED_RISK
+    when:
+      all:
+        - fact: payer.score
+          op: gte
+          value: $review_payer_score
+        - fact: payee.score
+          op: gte
+          value: $review_payee_score
+    then:
+      action: HOLD_FOR_REVIEW
+      reasons:
+        - HIGH_COMBINED_RISK
+  - id: R004_TRUSTED_PERSON
+    when:
+      all:
+        - any:
+            - fact: customer.age_years
+              op: gte
+              value: $trusted_person_min_age
+            - fact: customer.is_pwd
+              op: eq
+              value: true
+        - fact: txn.amount_paise
+          op: gt
+          value: $trusted_person_min_paise
+        - fact: txn.is_app_transfer
+          op: eq
+          value: true
+        - fact: payee.whitelisted_effective
+          op: eq
+          value: false
+    then:
+      obligation: TRUSTED_CONFIRM
+      reasons:
+        - TRUSTED_PERSON_REQUIRED
+  - id: R005_APP_LAG
+    when:
+      all:
+        - fact: txn.amount_paise
+          op: gte
+          value: $app_lag_min_paise
+        - fact: txn.is_app_transfer
+          op: eq
+          value: true
+        - fact: payee.account_type_class
+          op: in
+          value:
+            - INDIVIDUAL
+            - SOLE_PROPRIETORSHIP
+            - PARTNERSHIP
+            - UNKNOWN
+        - fact: payee.whitelisted_effective
+          op: eq
+          value: false
+    then:
+      obligation: DELAY
+      delay_seconds: $app_lag_seconds
+      reasons:
+        - RBI_APP_LAG
+  - id: R006_WARN
+    when:
+      any:
+        - fact: payer.score
+          op: gte
+          value: $warn_payer_score
+        - fact: payee.score
+          op: gte
+          value: $warn_payee_score
+    then:
+      obligation: WARN
+      reasons_from: model_top_reasons
+degraded:
+  allow_below_paise: $degraded_allow_below_paise
+  else_action: HOLD_FOR_REVIEW

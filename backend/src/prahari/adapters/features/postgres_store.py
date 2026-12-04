@@ -105,7 +105,7 @@ async def _fetch_payer_history(
                 transactions.c.tenant_id == query.tenant_id,
                 transactions.c.account_id == query.payer_account_id,
                 transactions.c.direction == "DEBIT",
-                transactions.c.status == "SETTLED",
+                transactions.c.status == "COMPLETED",
                 transactions.c.occurred_at >= cutoff_30d - timedelta(days=60),
                 transactions.c.occurred_at <= now,
             )

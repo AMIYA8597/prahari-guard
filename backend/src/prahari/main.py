@@ -23,9 +23,13 @@ from prahari.api.middleware.request_id import RequestIdMiddleware
 from prahari.api.middleware.security_headers import SecurityHeadersMiddleware
 from prahari.api.middleware.timing import TimingMiddleware
 from prahari.api.v1.admin_auth import router as admin_auth_router
+from prahari.api.v1.admin_models import router as admin_models_router
+from prahari.api.v1.admin_policies import router as admin_policies_router
 from prahari.api.v1.admin_risk_feeds import router as admin_risk_feeds_router
+from prahari.api.v1.customers import router as customers_router
 from prahari.api.v1.health import router as health_router
 from prahari.api.v1.ingest import router as ingest_router
+from prahari.api.v1.payments import router as payments_router
 from prahari.core.logging import configure_logging
 from prahari.settings import Settings, get_settings
 
@@ -103,5 +107,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin_auth_router)
     app.include_router(ingest_router)
     app.include_router(admin_risk_feeds_router)
+    app.include_router(payments_router)
+    app.include_router(customers_router)
+    app.include_router(admin_policies_router)
+    app.include_router(admin_models_router)
     _configure_otel(app, cfg)
     return app

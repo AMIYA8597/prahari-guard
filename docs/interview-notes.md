@@ -33,7 +33,9 @@
 - `InMemoryFeatureStore` and `PostgresFeatureStore` share pure FIFO dwell matching (`update_dwell`, capped at 200 lots / 72h, preserving exact integer paise) and exact UTC hour buckets, while `ResilientFeatureStore` bounds Redis latency via `FEATURE_STORE_TIMEOUT_MS` and degrades cleanly to Postgres or empty-snapshot policy fallback.
 
 ## Phase B6 — Real-time scoring, policy engine, payment interventions
-- *(To be completed in B6)*
+- Scoring separates interpretable prior/ML probabilities (`BaselinePayerModel` + `fuse_payee_risk`) from the Policy DSL (`compile_policy` + `evaluate_policy`), evaluating every rule without short-circuiting so all triggered obligations (`DELAY`, `TRUSTED_CONFIRM`, `WARN`) and top reasons are preserved alongside `ACTION_PRECEDENCE`.
+- Customer protection controls enforce 24-hour cooling periods on both payee whitelisting and trusted-contact enrollment (`T-PAY-03` falls back to `DELAY` + `WARN` + `TRUSTED_CONTACT_UNAVAILABLE` until active), while all mutating transitions write immutable `payment_events`, transactional `outbox` jobs, and hash-chained `audit_log` entries inside one transaction.
+- `SHADOW` policies run side-by-side against live traffic logging `shadow_policy_diff` events without mutating customer responses, and policy activation enforces four-eyes maker-checker separation after offline replay simulation (`:simulate` -> `:approve` -> `:activate`).
 
 ## Phase B7 — Job queue, outbox relay, worker, scheduler
 - *(To be completed in B7)*
