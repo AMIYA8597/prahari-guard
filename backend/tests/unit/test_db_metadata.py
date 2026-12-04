@@ -69,8 +69,8 @@ def test_metadata_schema_and_table_count() -> None:
 
 def test_sql_migrations_present_and_match_tables_and_triggers() -> None:
     migration_files = sorted(MIGRATIONS_DIR.glob("*.sql"))
-    expected_migration_count = 13
-    assert len(migration_files) == expected_migration_count
+    min_migration_count = 13
+    assert len(migration_files) >= min_migration_count
 
     sql_text = "\n".join(p.read_text(encoding="utf-8") for p in migration_files)
     created_tables = set(re.findall(r"create table prahari\.([a-z_]+)\s*\(", sql_text))

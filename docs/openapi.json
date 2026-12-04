@@ -1,4 +1,365 @@
 {
+  "components": {
+    "schemas": {
+      "ApiClientResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_ips": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Ips",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "format": "uuid",
+            "title": "Created By",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "key_prefix": {
+            "title": "Key Prefix",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApiClientStatus"
+          },
+          "tenant_id": {
+            "format": "uuid",
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tenant_id",
+          "name",
+          "key_prefix",
+          "scopes",
+          "allowed_ips",
+          "status",
+          "last_used_at",
+          "created_by",
+          "created_at",
+          "revoked_at"
+        ],
+        "title": "ApiClientResponse",
+        "type": "object"
+      },
+      "ApiClientStatus": {
+        "enum": [
+          "ACTIVE",
+          "REVOKED"
+        ],
+        "title": "ApiClientStatus",
+        "type": "string"
+      },
+      "CreateApiClientRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_ips": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Ips"
+          },
+          "environment": {
+            "default": "test",
+            "pattern": "^(live|test)$",
+            "title": "Environment",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "title": "CreateApiClientRequest",
+        "type": "object"
+      },
+      "CreateApiClientResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "api_key": {
+            "title": "Api Key",
+            "type": "string"
+          },
+          "client": {
+            "$ref": "#/components/schemas/ApiClientResponse"
+          },
+          "signing_secret_b64": {
+            "title": "Signing Secret B64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client",
+          "api_key",
+          "signing_secret_b64"
+        ],
+        "title": "CreateApiClientResponse",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "MeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permissions",
+            "type": "array"
+          },
+          "principal_id": {
+            "title": "Principal Id",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "tenant_code": {
+            "title": "Tenant Code",
+            "type": "string"
+          },
+          "tenant_id": {
+            "format": "uuid",
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "tenant_kind": {
+            "$ref": "#/components/schemas/TenantKind"
+          }
+        },
+        "required": [
+          "principal_id",
+          "kind",
+          "tenant_id",
+          "tenant_code",
+          "tenant_kind",
+          "roles",
+          "permissions",
+          "display_name"
+        ],
+        "title": "MeResponse",
+        "type": "object"
+      },
+      "MembershipResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "role",
+          "display_name",
+          "active"
+        ],
+        "title": "MembershipResponse",
+        "type": "object"
+      },
+      "Role": {
+        "enum": [
+          "ANALYST",
+          "NODAL_OFFICER",
+          "COMPLIANCE_OFFICER",
+          "BANK_ADMIN",
+          "AUDITOR",
+          "CONSORTIUM_OPERATOR",
+          "PLATFORM_ADMIN"
+        ],
+        "title": "Role",
+        "type": "string"
+      },
+      "TenantKind": {
+        "enum": [
+          "BANK",
+          "CONSORTIUM_HUB",
+          "PLATFORM"
+        ],
+        "title": "TenantKind",
+        "type": "string"
+      },
+      "UpsertMembershipRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "display_name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "role",
+          "display_name"
+        ],
+        "title": "UpsertMembershipRequest",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
   "info": {
     "description": "Real-time APP scam interception, mule detection, golden-hour trace, and RBI SOP debit-hold API.",
     "title": "PRAHARI",
@@ -73,6 +434,204 @@
         "summary": "Metrics",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/v1/admin/api-clients": {
+      "get": {
+        "description": "List API clients belonging to the principal's tenant.",
+        "operationId": "list_api_clients_v1_admin_api_clients_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ApiClientResponse"
+                  },
+                  "title": "Response List Api Clients V1 Admin Api Clients Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Api Clients",
+        "tags": [
+          "auth"
+        ]
+      },
+      "post": {
+        "description": "Issue a new signed API client for the principal's tenant (key shown once).",
+        "operationId": "create_api_client_v1_admin_api_clients_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApiClientRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateApiClientResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Api Client",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/admin/api-clients/{client_id}:revoke": {
+      "post": {
+        "description": "Revoke an API client belonging to the principal's tenant (404 across tenants).",
+        "operationId": "revoke_api_client_v1_admin_api_clients__client_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Client Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiClientResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Api Client",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/admin/memberships": {
+      "get": {
+        "description": "List role memberships within the principal's tenant.",
+        "operationId": "list_memberships_v1_admin_memberships_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MembershipResponse"
+                  },
+                  "title": "Response List Memberships V1 Admin Memberships Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Memberships",
+        "tags": [
+          "auth"
+        ]
+      },
+      "post": {
+        "description": "Assign or update a Supabase Auth user's role in the principal's tenant.",
+        "operationId": "upsert_membership_v1_admin_memberships_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertMembershipRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upsert Membership",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "description": "Return authenticated principal identity, tenant context, roles, and permissions.",
+        "operationId": "get_me_v1_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Me",
+        "tags": [
+          "auth"
         ]
       }
     },

@@ -1,0 +1,80 @@
+"""Pydantic schemas for identity, API clients, and memberships endpoints."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from prahari.domain.authz import validate_machine_scopes
+from prahari.domain.enums import ApiClientStatus, Role, TenantKind
+
+
+class MeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    principal_id: str
+    kind: str
+    tenant_id: UUID
+    tenant_code: str
+    tenant_kind: TenantKind
+    roles: list[Role]
+    permissions: list[str]
+    display_name: str
+
+
+class CreateApiClientRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=2, max_length=80)
+    scopes: list[str] = Field(min_length=1, max_length=40)
+    allowed_ips: list[str] | None = Field(default=None, max_length=20)
+    environment: str = Field(default="test", pattern=r"^(live|test)$")
+
+    @field_validator("scopes")
+    @classmethod
+    def _check_scopes(cls, val: list[str]) -> list[str]:
+        return validate_machine_scopes(val)
+
+
+class ApiClientResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    tenant_id: UUID
+    name: str
+    key_prefix: str
+    scopes: list[str]
+    allowed_ips: list[str]
+    status: ApiClientStatus
+    last_used_at: datetime | None
+    created_by: UUID
+    created_at: datetime
+    revoked_at: datetime | None
+
+
+class CreateApiClientResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    client: ApiClientResponse
+    api_key: str
+    signing_secret_b64: str
+
+
+class UpsertMembershipRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: UUID
+    role: Role
+    display_name: str = Field(min_length=1, max_length=80)
+    active: bool = True
+
+
+class MembershipResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: UUID
+    role: Role
+    display_name: str
+    active: bool

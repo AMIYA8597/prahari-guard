@@ -929,6 +929,7 @@ Local development: insert `app_config('tick', '{"url":"http://host.docker.intern
 ## Target Postgres Version & Architecture Notes (Phase B1)
 
 - **Target Supabase Postgres major version:** `17` (configured in `supabase/config.jsonc` `db.major_version`).
+- **Pre-tenant auth RPCs (Phase B3):** Migration `20261204153000_auth_lookup_functions.sql` adds `SECURITY DEFINER` (`search_path = ''`, granted only to `prahari_api`) functions `prahari.memberships_for_user(uuid)` and `prahari.api_client_by_prefix(text)` for pre-tenant JWT and API-key resolution.
 - **Extension placement:** `pgcrypto` and `pg_net` in `extensions` / `net` schema; `pg_cron` in `pg_catalog` (creating `cron` schema).
 
 ### Entity Relationship Diagram (Core Entities)

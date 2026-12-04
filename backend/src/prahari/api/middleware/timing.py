@@ -42,4 +42,8 @@ class TimingMiddleware(BaseHTTPMiddleware):
 
         if len(recorder.stages) > 1 or request.url.path == "/v1/payments/score":
             response.headers["Server-Timing"] = recorder.format_header()
+        rl_headers: dict[str, str] | None = getattr(request.state, "rate_limit_headers", None)
+        if rl_headers:
+            for k, v in rl_headers.items():
+                response.headers.setdefault(k, v)
         return response

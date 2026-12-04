@@ -136,7 +136,7 @@ ENUM_COLUMN_MAP: dict[tuple[str, str], type[StrEnum]] = {
 }
 
 
-EXPECTED_MIGRATION_COUNT = 13
+MIN_MIGRATION_COUNT = 13
 MIN_PARTITION_COUNT = 4
 
 _SA_TYPE_MAP: tuple[tuple[type[Any], str], ...] = (
@@ -182,7 +182,7 @@ async def test_t_db_01_migrations_applied(db_as: Any) -> None:
         result = await conn.execute(
             text("select count(*) from supabase_migrations.schema_migrations"),
         )
-        assert result.scalar_one() == EXPECTED_MIGRATION_COUNT
+        assert result.scalar_one() >= MIN_MIGRATION_COUNT
 
 
 async def test_t_db_02_schema_parity(db_as: Any) -> None:

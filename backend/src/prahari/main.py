@@ -22,6 +22,7 @@ from prahari.api.middleware.body_limit import BodyLimitMiddleware
 from prahari.api.middleware.request_id import RequestIdMiddleware
 from prahari.api.middleware.security_headers import SecurityHeadersMiddleware
 from prahari.api.middleware.timing import TimingMiddleware
+from prahari.api.v1.admin_auth import router as admin_auth_router
 from prahari.api.v1.health import router as health_router
 from prahari.core.logging import configure_logging
 from prahari.settings import Settings, get_settings
@@ -97,5 +98,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(app)
     app.include_router(health_router)
+    app.include_router(admin_auth_router)
     _configure_otel(app, cfg)
     return app

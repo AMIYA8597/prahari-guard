@@ -18,7 +18,9 @@
 - RFC 9457 `application/problem+json` error handlers, streaming `BodyLimitMiddleware`, `RequestIdMiddleware`, `Server-Timing`, and Prometheus `/metrics` establish uniform observability and safe failure contracts across all routes.
 
 ## Phase B3 — Authentication, authorisation, rate limiting, idempotency
-- *(To be completed in B3)*
+- Human auth validates Supabase JWTs against cached JWKS keys (`RS256`/`ES256` allowlist, single-flight refresh on unknown `kid`, `exp`/`nbf` evaluated against injected `Clock`) and loads roles strictly from `prahari.memberships` via `SECURITY DEFINER` RPC `memberships_for_user()`, ignoring user-editable `user_metadata`.
+- Machine auth (`prk_<live|test>_<prefix>_<secret>`) combines HMAC-peppered key lookup, AES-GCM-encrypted signing secrets, canonical request HMAC-SHA256 signatures, ±300 s clock-skew check, and Redis-backed (Postgres-fallback) nonce replay protection.
+- Route-class GCRA rate limiting (`429` + `RateLimit-*` + `Retry-After`) and S9.17 `Idempotency-Key` state (`ACQUIRED`/`REPLAY`/`CONFLICT`/`IN_PROGRESS`) protect mutating endpoints while cross-tenant object references return `404`.
 
 ## Phase B4 — Ingestion APIs
 - *(To be completed in B4)*
