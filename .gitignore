@@ -1,0 +1,45 @@
+# Python & uv
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.python-version
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Tooling & test caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+htmlcov/
+coverage.xml
+.coverage
+.coverage.*
+
+# Supabase local state
+supabase/.temp/
+supabase/.branches/
+
+# Large data & ML artifacts
+data/
+*.parquet
+
+# Node / Web
+node_modules/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Archived pre-bootstrap prototype
+_legacy/
