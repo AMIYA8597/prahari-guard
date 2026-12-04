@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from prahari.adapters.db.engine import create_db_engine
 from prahari.adapters.db.repositories.cases_repo import PostgresCasesRepository
 from prahari.adapters.db.repositories.holds_repo import PostgresHoldsRepository
+from prahari.adapters.db.repositories.trace_repo import PostgresTraceRepository
 from prahari.adapters.db.repositories.workers_repo import PostgresJobQueueRepository
 from prahari.adapters.notify.webhook import WebhookSender
 from prahari.api.security import get_clock
@@ -18,6 +19,7 @@ from prahari.api.v1.deps_b6 import get_feature_store
 from prahari.core.crypto import AesGcmKeyring, constant_time_eq
 from prahari.core.errors import UnauthenticatedError
 from prahari.ports.holds import HoldsRepository
+from prahari.ports.trace import TraceRepository
 from prahari.ports.workers import JobQueueRepository
 from prahari.settings import Settings
 from prahari.workers.handlers.builtin import WorkerDeps, build_default_handlers
@@ -103,6 +105,12 @@ def get_worker_runtime(request: Request) -> WorkerRuntime:
             keyring=AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID),
             cursor_signing_key=settings.cursor_signing_key_bytes,
         )
+    trace_repo: TraceRepository | None = getattr(request.app.state, "trace_repo", None)
+    if trace_repo is None and worker_engine is not None:
+        trace_repo = PostgresTraceRepository(
+            engine=worker_engine,
+            keyring=AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID),
+        )
     sender = WebhookSender(env=settings.ENV)
     handlers = build_default_handlers(
         WorkerDeps(
@@ -110,6 +118,7 @@ def get_worker_runtime(request: Request) -> WorkerRuntime:
             feature_store=feature_store,
             cases_repo=cases_repo,
             holds_repo=holds_repo,
+            trace_repo=trace_repo,
             webhook_sender=sender,
         )
     )

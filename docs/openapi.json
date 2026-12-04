@@ -1,6 +1,72 @@
 {
   "components": {
     "schemas": {
+      "AcceptRecommendationOut": {
+        "additionalProperties": false,
+        "properties": {
+          "hold_id": {
+            "format": "uuid",
+            "title": "Hold Id",
+            "type": "string"
+          },
+          "recommendation_id": {
+            "format": "uuid",
+            "title": "Recommendation Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RecommendationStatus"
+          }
+        },
+        "required": [
+          "recommendation_id",
+          "status",
+          "hold_id"
+        ],
+        "title": "AcceptRecommendationOut",
+        "type": "object"
+      },
+      "AccountNeighbourhoodOut": {
+        "additionalProperties": false,
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/GraphEdgeOut"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "hops": {
+            "title": "Hops",
+            "type": "integer"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/GraphNodeOut"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "root_account_id": {
+            "format": "uuid",
+            "title": "Root Account Id",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "root_account_id",
+          "hops",
+          "nodes",
+          "edges",
+          "truncated"
+        ],
+        "title": "AccountNeighbourhoodOut",
+        "type": "object"
+      },
       "AccountStatus": {
         "enum": [
           "ACTIVE",
@@ -884,6 +950,92 @@
         "title": "CreateApiClientResponse",
         "type": "object"
       },
+      "CreateComplaintOut": {
+        "additionalProperties": false,
+        "properties": {
+          "complaint_id": {
+            "format": "uuid",
+            "title": "Complaint Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TraceStatus"
+          },
+          "trace_id": {
+            "format": "uuid",
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "complaint_id",
+          "trace_id",
+          "status"
+        ],
+        "title": "CreateComplaintOut",
+        "type": "object"
+      },
+      "CreateComplaintRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "complaint_ref": {
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Complaint Ref",
+            "type": "string"
+          },
+          "customer_ref": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Customer Ref",
+            "type": "string"
+          },
+          "narrative": {
+            "anyOf": [
+              {
+                "maxLength": 8000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narrative"
+          },
+          "reported_at": {
+            "format": "date-time",
+            "title": "Reported At",
+            "type": "string"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/TraceStrategy",
+            "default": "HAIRCUT"
+          },
+          "total_amount_paise": {
+            "minimum": 1.0,
+            "title": "Total Amount Paise",
+            "type": "integer"
+          },
+          "txn_rrns": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Txn Rrns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "complaint_ref",
+          "customer_ref",
+          "reported_at",
+          "txn_rrns",
+          "total_amount_paise"
+        ],
+        "title": "CreateComplaintRequest",
+        "type": "object"
+      },
       "CreateModelRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1141,6 +1293,109 @@
           "late"
         ],
         "title": "ExplanationResponseOut",
+        "type": "object"
+      },
+      "GraphEdgeOut": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_paise": {
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "rail": {
+            "$ref": "#/components/schemas/PaymentRail"
+          },
+          "rrn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rrn"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "txn_id": {
+            "format": "uuid",
+            "title": "Txn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "txn_id",
+          "source",
+          "target",
+          "amount_paise",
+          "rail",
+          "direction",
+          "occurred_at"
+        ],
+        "title": "GraphEdgeOut",
+        "type": "object"
+      },
+      "GraphNodeOut": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "bank_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Code"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_external": {
+            "default": false,
+            "title": "Is External",
+            "type": "boolean"
+          },
+          "is_root": {
+            "default": false,
+            "title": "Is Root",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "GraphNodeOut",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -3218,6 +3473,16 @@
         "title": "ProposeHoldRequest",
         "type": "object"
       },
+      "RecommendationStatus": {
+        "enum": [
+          "PENDING",
+          "ACCEPTED",
+          "REJECTED",
+          "EXPIRED"
+        ],
+        "title": "RecommendationStatus",
+        "type": "string"
+      },
       "RecordExplanationRequest": {
         "additionalProperties": false,
         "description": "POST /v1/holds/{id}/explanations payload.",
@@ -3268,6 +3533,22 @@
           "version"
         ],
         "title": "RejectHoldRequest",
+        "type": "object"
+      },
+      "RejectRecommendationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 512,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "RejectRecommendationRequest",
         "type": "object"
       },
       "RevokedMobileBulkRequest": {
@@ -3880,6 +4161,237 @@
         ],
         "title": "TickSummaryResponse",
         "type": "object"
+      },
+      "TraceOut": {
+        "additionalProperties": false,
+        "properties": {
+          "complaint_id": {
+            "format": "uuid",
+            "title": "Complaint Id",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TraceStatus"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/TraceStrategy"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "total_exited_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Exited Paise"
+          },
+          "total_recoverable_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Recoverable Paise"
+          },
+          "total_seed_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Seed Paise"
+          },
+          "total_untraceable_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Untraceable Paise"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "complaint_id",
+          "strategy",
+          "status",
+          "truncated"
+        ],
+        "title": "TraceOut",
+        "type": "object"
+      },
+      "TraceRecommendationOut": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "first_arrival_at": {
+            "format": "date-time",
+            "title": "First Arrival At",
+            "type": "string"
+          },
+          "hold_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Id"
+          },
+          "hop": {
+            "title": "Hop",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "recoverable_paise": {
+            "title": "Recoverable Paise",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RecommendationStatus"
+          },
+          "tainted_paise": {
+            "title": "Tainted Paise",
+            "type": "integer"
+          },
+          "trace_id": {
+            "format": "uuid",
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trace_id",
+          "account_id",
+          "hop",
+          "tainted_paise",
+          "recoverable_paise",
+          "first_arrival_at",
+          "rank",
+          "status",
+          "created_at"
+        ],
+        "title": "TraceRecommendationOut",
+        "type": "object"
+      },
+      "TraceRecommendationsListOut": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TraceRecommendationOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "trace_id": {
+            "format": "uuid",
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trace_id",
+          "items"
+        ],
+        "title": "TraceRecommendationsListOut",
+        "type": "object"
+      },
+      "TraceStatus": {
+        "enum": [
+          "QUEUED",
+          "RUNNING",
+          "DONE",
+          "FAILED"
+        ],
+        "title": "TraceStatus",
+        "type": "string"
+      },
+      "TraceStrategy": {
+        "enum": [
+          "HAIRCUT",
+          "FIFO",
+          "LIFO"
+        ],
+        "title": "TraceStrategy",
+        "type": "string"
       },
       "TrustedConfirmRequest": {
         "additionalProperties": false,
@@ -5616,6 +6128,47 @@
         ]
       }
     },
+    "/v1/complaints": {
+      "post": {
+        "operationId": "file_complaint_v1_complaints_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateComplaintRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateComplaintOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File Complaint",
+        "tags": [
+          "trace"
+        ]
+      }
+    },
     "/v1/customers/{customer_ref}/controls": {
       "put": {
         "description": "Toggle customer digital payment kill switch.",
@@ -5913,6 +6466,78 @@
         "summary": "Upsert Customer",
         "tags": [
           "ingest"
+        ]
+      }
+    },
+    "/v1/graph/accounts/{account_id}/neighbourhood": {
+      "get": {
+        "operationId": "get_account_neighbourhood_v1_graph_accounts__account_id__neighbourhood_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hops",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 3,
+              "minimum": 1,
+              "title": "Hops",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountNeighbourhoodOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Account Neighbourhood",
+        "tags": [
+          "trace"
         ]
       }
     },
@@ -6996,6 +7621,188 @@
         "summary": "Get Sop Mis",
         "tags": [
           "holds"
+        ]
+      }
+    },
+    "/v1/trace-recommendations/{rec_id}:accept": {
+      "post": {
+        "operationId": "accept_recommendation_v1_trace_recommendations__rec_id__accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rec_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Rec Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptRecommendationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Recommendation",
+        "tags": [
+          "trace"
+        ]
+      }
+    },
+    "/v1/trace-recommendations/{rec_id}:reject": {
+      "post": {
+        "operationId": "reject_recommendation_v1_trace_recommendations__rec_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rec_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Rec Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectRecommendationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceRecommendationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Recommendation",
+        "tags": [
+          "trace"
+        ]
+      }
+    },
+    "/v1/traces/{trace_id}": {
+      "get": {
+        "operationId": "get_trace_v1_traces__trace_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Trace",
+        "tags": [
+          "trace"
+        ]
+      }
+    },
+    "/v1/traces/{trace_id}/recommendations": {
+      "get": {
+        "operationId": "list_recommendations_v1_traces__trace_id__recommendations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceRecommendationsListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Recommendations",
+        "tags": [
+          "trace"
         ]
       }
     },

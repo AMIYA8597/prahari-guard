@@ -33,6 +33,7 @@ from prahari.api.v1.holds import router as holds_router
 from prahari.api.v1.ingest import router as ingest_router
 from prahari.api.v1.internal_jobs import router as internal_jobs_router
 from prahari.api.v1.payments import router as payments_router
+from prahari.api.v1.trace import router as trace_router
 from prahari.core.logging import configure_logging
 from prahari.settings import Settings, get_settings
 
@@ -119,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin_models_router)
     app.include_router(cases_router)
     app.include_router(holds_router)
+    app.include_router(trace_router)
     app.include_router(internal_jobs_router)
     _configure_otel(app, cfg)
     return app

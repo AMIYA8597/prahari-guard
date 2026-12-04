@@ -15,6 +15,7 @@ from prahari.core.clock import Clock
 from prahari.ports.cases import CasesRepository
 from prahari.ports.feature_store import FeatureStore
 from prahari.ports.holds import HoldsRepository
+from prahari.ports.trace import TraceRepository
 from prahari.ports.workers import JobRecord
 
 _LOG = structlog.get_logger(__name__)
@@ -49,6 +50,7 @@ class WorkerDeps:
     feature_store: FeatureStore | None = None
     cases_repo: CasesRepository | None = None
     holds_repo: HoldsRepository | None = None
+    trace_repo: TraceRepository | None = None
     webhook_sender: WebhookSender | None = None
     webhook_secrets: dict[UUID, tuple[str, str, bytes]] | None = None
 
@@ -143,6 +145,12 @@ def build_default_handlers(deps: WorkerDeps) -> dict[str, JobHandlerFn]:
             )
         await _log_only(job)
 
+    async def _trace_run(job: JobRecord) -> None:
+        tid_raw = job.payload.get("trace_id")
+        if deps.trace_repo is not None and isinstance(tid_raw, str) and tid_raw:
+            await deps.trace_repo.execute_trace(trace_id=UUID(tid_raw), now=deps.clock.now())
+        await _log_only(job)
+
     handlers: dict[str, JobHandlerFn] = {
         "payment.decided.audit": _log_only,
         "payment.state_changed.audit": _log_only,
@@ -155,7 +163,7 @@ def build_default_handlers(deps: WorkerDeps) -> dict[str, JobHandlerFn]:
         "hold.audit.sync": _log_only,
         "notice.deliver": _notice_deliver,
         "str.check_due": _str_check_due,
-        "trace.run": _log_only,
+        "trace.run": _trace_run,
         "consortium.aggregate": _log_only,
         "policy.audit.sync": _log_only,
         "model.audit.sync": _log_only,

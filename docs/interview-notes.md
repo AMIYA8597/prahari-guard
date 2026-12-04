@@ -53,7 +53,9 @@
 - Deadlines are stored as `next_deadline_at`/`next_deadline_kind` data so overdue transitions sweep idempotently via `FOR UPDATE SKIP LOCKED` stamping `effective_at = deadline` (auto-release on IST day 31 capped at day 60, missed explanations transitioning at EOD day 20, `DECISION_LATE`/`NOTICE_LATE`/`HOLD_EXCEEDED_MAX`/`STR_MISSING_FOR_CONFIRMED_MULE` logged in `prahari.sop_breaches`, and live JSON/CSV MIS aggregation).
 
 ## Phase B10 — Complaints, golden-hour trace, recommendations, graph API
-- *(To be completed in B10)*
+- `domain/trace.py` implements S9.11 event-driven lot-level taint propagation (`HAIRCUT`, `FIFO`, `LIFO`) with exact paise conservation via `largest_remainder_allocate`, explicit handling of exit rails (`ATM_CASH`, `CARD_POS`, `CARD_ECOM`), hop/node/debit bounds (`max_hops=6`, `max_nodes=500`, `max_debits_per_node=200`), and cycle safety across cross-bank graphs.
+- Cross-bank money-trail tracing runs inside `network_tx` (`app.scope = 'network'`) over transactions/accounts, whereas `trace_recommendations` remain tenant-isolated: each bank views, accepts (`PROPOSED` SOP hold capped by live balance), or rejects only recommendations targeting its own accounts, and querying another tenant's trace or recommendation returns `404`.
+- Bounded graph neighbourhood queries (`GET /v1/graph/accounts/{id}/neighbourhood?hops=2`) expose internal edges and hashed/anonymized external bank nodes (`ext:<bank>:<bidx_prefix>`) with node/edge truncation guards while keeping PII ciphertexts encrypted.
 
 ## Phase B11 — Consortium hub
 - *(To be completed in B11)*

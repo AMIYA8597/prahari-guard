@@ -14,6 +14,7 @@ from prahari.adapters.db.repositories.auth_repo import PostgresAuthRepository
 from prahari.adapters.db.repositories.cases_repo import PostgresCasesRepository
 from prahari.adapters.db.repositories.holds_repo import PostgresHoldsRepository
 from prahari.adapters.db.repositories.ingest_repo import PostgresIngestRepository
+from prahari.adapters.db.repositories.trace_repo import PostgresTraceRepository
 from prahari.adapters.db.repositories.workers_repo import PostgresJobQueueRepository
 from prahari.adapters.db.uow import platform_tx
 from prahari.adapters.features.postgres_store import PostgresFeatureStore
@@ -182,6 +183,10 @@ async def _run_worker_async(*, once: bool) -> None:
                 cursor_signing_key=settings.cursor_signing_key_bytes,
             ),
             holds_repo=holds_repo,
+            trace_repo=PostgresTraceRepository(
+                engine,
+                keyring=AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID),
+            ),
             webhook_sender=WebhookSender(env=settings.ENV),
         )
     )
