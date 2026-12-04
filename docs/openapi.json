@@ -351,6 +351,22 @@
         "title": "ApiClientStatus",
         "type": "string"
       },
+      "ApproveHoldRequest": {
+        "additionalProperties": false,
+        "description": "POST /v1/holds/{id}:approve or :second-approve payload.",
+        "properties": {
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "ApproveHoldRequest",
+        "type": "object"
+      },
       "AssignCaseRequest": {
         "additionalProperties": false,
         "properties": {
@@ -935,6 +951,29 @@
         "title": "CreateModelRequest",
         "type": "object"
       },
+      "CustomerNoticesOut": {
+        "additionalProperties": false,
+        "description": "Customer in-app notices list.",
+        "properties": {
+          "customer_ref": {
+            "title": "Customer Ref",
+            "type": "string"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/NoticeOut"
+            },
+            "title": "Notices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "customer_ref",
+          "notices"
+        ],
+        "title": "CustomerNoticesOut",
+        "type": "object"
+      },
       "CustomerType": {
         "enum": [
           "INDIVIDUAL",
@@ -965,6 +1004,50 @@
           "text"
         ],
         "title": "CustomerWarningMessage",
+        "type": "object"
+      },
+      "DecideHoldRequest": {
+        "additionalProperties": false,
+        "description": "POST /v1/holds/{id}:decide payload.",
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/HoldDecision"
+          },
+          "ncrp_ack_ref": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ncrp Ack Ref"
+          },
+          "reason": {
+            "maxLength": 4000,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          },
+          "released_genuine": {
+            "default": false,
+            "title": "Released Genuine",
+            "type": "boolean"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decision",
+          "reason",
+          "version"
+        ],
+        "title": "DecideHoldRequest",
         "type": "object"
       },
       "DecisionAction": {
@@ -1031,6 +1114,35 @@
         "title": "DismissAlertRequest",
         "type": "object"
       },
+      "ExplanationChannel": {
+        "enum": [
+          "BRANCH",
+          "EMAIL",
+          "IN_APP",
+          "LETTER"
+        ],
+        "title": "ExplanationChannel",
+        "type": "string"
+      },
+      "ExplanationResponseOut": {
+        "additionalProperties": false,
+        "description": "Response for explanation intake.",
+        "properties": {
+          "hold": {
+            "$ref": "#/components/schemas/HoldOut"
+          },
+          "late": {
+            "title": "Late",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hold",
+          "late"
+        ],
+        "title": "ExplanationResponseOut",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1043,6 +1155,587 @@
         },
         "title": "HTTPValidationError",
         "type": "object"
+      },
+      "HoldBasis": {
+        "enum": [
+          "SUSPECTED_MULE_TRANSACTION",
+          "SUSPECTED_MULE_ACCOUNT",
+          "LEA_INSTRUCTION"
+        ],
+        "title": "HoldBasis",
+        "type": "string"
+      },
+      "HoldDecision": {
+        "enum": [
+          "REMOVE",
+          "CONTINUE_AND_REPORT",
+          "COMPLY_LEA"
+        ],
+        "title": "HoldDecision",
+        "type": "string"
+      },
+      "HoldEventOut": {
+        "additionalProperties": false,
+        "description": "Timeline entry DTO.",
+        "properties": {
+          "actor_id": {
+            "title": "Actor Id",
+            "type": "string"
+          },
+          "actor_type": {
+            "$ref": "#/components/schemas/ActorType"
+          },
+          "details": {
+            "additionalProperties": true,
+            "title": "Details",
+            "type": "object"
+          },
+          "effective_at": {
+            "format": "date-time",
+            "title": "Effective At",
+            "type": "string"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "from_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From State"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "to_state": {
+            "title": "To State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "from_state",
+          "to_state",
+          "event",
+          "actor_type",
+          "actor_id",
+          "effective_at",
+          "recorded_at",
+          "details"
+        ],
+        "title": "HoldEventOut",
+        "type": "object"
+      },
+      "HoldListOut": {
+        "additionalProperties": false,
+        "description": "Paginated holds response.",
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HoldOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "title": "HoldListOut",
+        "type": "object"
+      },
+      "HoldOut": {
+        "additionalProperties": false,
+        "description": "SOP hold state response DTO.",
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "amount_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Paise"
+          },
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "auto_release_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Release At"
+          },
+          "basis": {
+            "$ref": "#/components/schemas/HoldBasis"
+          },
+          "case_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HoldDecision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Due At"
+          },
+          "decision_notified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Notified At"
+          },
+          "decision_notify_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Notify Due At"
+          },
+          "effective_amount_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Amount Paise"
+          },
+          "explanation_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanation Due At"
+          },
+          "explanation_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanation Received At"
+          },
+          "hold_id": {
+            "format": "uuid",
+            "title": "Hold Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "justification": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Justification"
+          },
+          "linked_txn_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Linked Txn Refs",
+            "type": "array"
+          },
+          "max_expiry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Expiry At"
+          },
+          "ncrp_ack_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ncrp Ack Ref"
+          },
+          "ncrp_reported_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ncrp Reported At"
+          },
+          "next_deadline_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Deadline At"
+          },
+          "next_deadline_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Deadline Kind"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/NoticeOut"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "notified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notified At"
+          },
+          "notify_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notify Due At"
+          },
+          "placed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placed At"
+          },
+          "proposed_at": {
+            "format": "date-time",
+            "title": "Proposed At",
+            "type": "string"
+          },
+          "proposed_by": {
+            "title": "Proposed By",
+            "type": "string"
+          },
+          "reason_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reason Codes",
+            "type": "array"
+          },
+          "reference_date": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Date"
+          },
+          "release_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Reason"
+          },
+          "released_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released At"
+          },
+          "retention_until": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Until"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/HoldScope"
+          },
+          "second_approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Second Approved At"
+          },
+          "second_approved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Second Approved By"
+          },
+          "sop_version": {
+            "title": "Sop Version",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/HoldState"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hold_id",
+          "id",
+          "case_id",
+          "account_id",
+          "scope",
+          "amount_paise",
+          "effective_amount_paise",
+          "basis",
+          "linked_txn_refs",
+          "reason_codes",
+          "justification",
+          "state",
+          "sop_version",
+          "proposed_by",
+          "proposed_at",
+          "approved_by",
+          "approved_at",
+          "second_approved_by",
+          "second_approved_at",
+          "placed_at",
+          "notify_due_at",
+          "notified_at",
+          "explanation_due_at",
+          "explanation_received_at",
+          "decision_due_at",
+          "decided_at",
+          "decision",
+          "decision_notify_due_at",
+          "decision_notified_at",
+          "reference_date",
+          "ncrp_reported_at",
+          "ncrp_ack_ref",
+          "auto_release_at",
+          "max_expiry_at",
+          "released_at",
+          "release_reason",
+          "next_deadline_at",
+          "next_deadline_kind",
+          "retention_until",
+          "version"
+        ],
+        "title": "HoldOut",
+        "type": "object"
+      },
+      "HoldScope": {
+        "enum": [
+          "AMOUNT",
+          "ACCOUNT"
+        ],
+        "title": "HoldScope",
+        "type": "string"
+      },
+      "HoldState": {
+        "enum": [
+          "PROPOSED",
+          "PENDING_SECOND_APPROVAL",
+          "REJECTED_PROPOSAL",
+          "ACTIVE_AWAITING_EXPLANATION",
+          "UNDER_REVIEW",
+          "CONTINUED_REPORTED",
+          "LEA_DIRECTED",
+          "RELEASED",
+          "AUTO_RELEASED"
+        ],
+        "title": "HoldState",
+        "type": "string"
       },
       "IngestTransactionRequest": {
         "additionalProperties": false,
@@ -1255,6 +1948,67 @@
           "bn"
         ],
         "title": "Language",
+        "type": "string"
+      },
+      "LeaInstructionRequest": {
+        "additionalProperties": false,
+        "description": "POST /v1/holds/{id}/lea-instructions payload.",
+        "properties": {
+          "authority": {
+            "maxLength": 200,
+            "minLength": 2,
+            "title": "Authority",
+            "type": "string"
+          },
+          "document_ref": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Ref"
+          },
+          "instruction": {
+            "$ref": "#/components/schemas/LeaInstructionType"
+          },
+          "reference_no": {
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Reference No",
+            "type": "string"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Until"
+          }
+        },
+        "required": [
+          "authority",
+          "reference_no",
+          "instruction"
+        ],
+        "title": "LeaInstructionRequest",
+        "type": "object"
+      },
+      "LeaInstructionType": {
+        "enum": [
+          "CONTINUE_HOLD",
+          "RELEASE",
+          "HOLD_ACCOUNT"
+        ],
+        "title": "LeaInstructionType",
         "type": "string"
       },
       "LiquidityEventKind": {
@@ -1725,6 +2479,122 @@
           "new_device_before_burst"
         ],
         "title": "MuleProfileOut",
+        "type": "object"
+      },
+      "NoticeChannel": {
+        "enum": [
+          "SMS",
+          "EMAIL",
+          "IN_APP",
+          "LETTER"
+        ],
+        "title": "NoticeChannel",
+        "type": "string"
+      },
+      "NoticeDeliveryStatus": {
+        "enum": [
+          "QUEUED",
+          "SENT",
+          "DELIVERED",
+          "FAILED",
+          "SIMULATED"
+        ],
+        "title": "NoticeDeliveryStatus",
+        "type": "string"
+      },
+      "NoticeOut": {
+        "additionalProperties": false,
+        "description": "Rendered notice DTO.",
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/NoticeChannel"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Id"
+          },
+          "delivery_status": {
+            "$ref": "#/components/schemas/NoticeDeliveryStatus"
+          },
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "hold_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Id"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          },
+          "template_id": {
+            "title": "Template Id",
+            "type": "string"
+          },
+          "template_version": {
+            "title": "Template Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "hold_id",
+          "decision_id",
+          "template_id",
+          "template_version",
+          "language",
+          "channel",
+          "body",
+          "due_at",
+          "sent_at",
+          "delivery_status",
+          "created_at"
+        ],
+        "title": "NoticeOut",
         "type": "object"
       },
       "PayeeRiskSummary": {
@@ -2270,6 +3140,136 @@
         "title": "PolicyUpsertRequest",
         "type": "object"
       },
+      "ProposeHoldRequest": {
+        "additionalProperties": false,
+        "description": "POST /v1/holds payload (`extra=forbid`).",
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "amount_paise": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Paise"
+          },
+          "basis": {
+            "$ref": "#/components/schemas/HoldBasis"
+          },
+          "case_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "justification": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Justification"
+          },
+          "linked_txn_refs": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Linked Txn Refs",
+            "type": "array"
+          },
+          "reason_codes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Reason Codes",
+            "type": "array"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/HoldScope"
+          }
+        },
+        "required": [
+          "account_id",
+          "scope",
+          "basis",
+          "reason_codes"
+        ],
+        "title": "ProposeHoldRequest",
+        "type": "object"
+      },
+      "RecordExplanationRequest": {
+        "additionalProperties": false,
+        "description": "POST /v1/holds/{id}/explanations payload.",
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/ExplanationChannel"
+          },
+          "document_refs": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Document Refs",
+            "type": "array"
+          },
+          "text": {
+            "maxLength": 8000,
+            "minLength": 3,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "text"
+        ],
+        "title": "RecordExplanationRequest",
+        "type": "object"
+      },
+      "RejectHoldRequest": {
+        "additionalProperties": false,
+        "description": "POST /v1/holds/{id}:reject payload.",
+        "properties": {
+          "reason": {
+            "maxLength": 2000,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reason",
+          "version"
+        ],
+        "title": "RejectHoldRequest",
+        "type": "object"
+      },
       "RevokedMobileBulkRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2631,6 +3631,201 @@
           }
         },
         "title": "ScoreSessionSignals",
+        "type": "object"
+      },
+      "SopBreachKind": {
+        "enum": [
+          "NOTICE_LATE",
+          "DECISION_LATE",
+          "DECISION_NOTICE_LATE",
+          "HOLD_EXCEEDED_MAX",
+          "ACCOUNT_LEVEL_WITHOUT_SECOND_APPROVAL",
+          "STR_MISSING_FOR_CONFIRMED_MULE",
+          "NCRP_REPORT_MISSING",
+          "GRIEVANCE_LATE"
+        ],
+        "title": "SopBreachKind",
+        "type": "string"
+      },
+      "SopBreachListOut": {
+        "additionalProperties": false,
+        "description": "Paginated SOP breaches response.",
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SopBreachOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "title": "SopBreachListOut",
+        "type": "object"
+      },
+      "SopBreachOut": {
+        "additionalProperties": false,
+        "description": "Recorded SOP compliance breach DTO.",
+        "properties": {
+          "details": {
+            "additionalProperties": true,
+            "title": "Details",
+            "type": "object"
+          },
+          "detected_at": {
+            "format": "date-time",
+            "title": "Detected At",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "hold_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Id"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SopBreachKind"
+          },
+          "lag_seconds": {
+            "title": "Lag Seconds",
+            "type": "integer"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          }
+        },
+        "required": [
+          "id",
+          "hold_id",
+          "kind",
+          "due_at",
+          "detected_at",
+          "lag_seconds",
+          "details",
+          "resolved_at"
+        ],
+        "title": "SopBreachOut",
+        "type": "object"
+      },
+      "SopMisOut": {
+        "additionalProperties": false,
+        "description": "Centralized SOP MIS report DTO.",
+        "properties": {
+          "active_account_holds_count": {
+            "title": "Active Account Holds Count",
+            "type": "integer"
+          },
+          "active_amount_held_paise": {
+            "title": "Active Amount Held Paise",
+            "type": "integer"
+          },
+          "active_amount_holds_count": {
+            "title": "Active Amount Holds Count",
+            "type": "integer"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "auto_released_count": {
+            "title": "Auto Released Count",
+            "type": "integer"
+          },
+          "continued_reported_count": {
+            "title": "Continued Reported Count",
+            "type": "integer"
+          },
+          "lea_directed_count": {
+            "title": "Lea Directed Count",
+            "type": "integer"
+          },
+          "open_breaches_count": {
+            "title": "Open Breaches Count",
+            "type": "integer"
+          },
+          "pending_second_approval_count": {
+            "title": "Pending Second Approval Count",
+            "type": "integer"
+          },
+          "proposed_count": {
+            "title": "Proposed Count",
+            "type": "integer"
+          },
+          "released_count": {
+            "title": "Released Count",
+            "type": "integer"
+          },
+          "tenant_id": {
+            "format": "uuid",
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "under_review_count": {
+            "title": "Under Review Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "as_of",
+          "proposed_count",
+          "pending_second_approval_count",
+          "active_amount_holds_count",
+          "active_amount_held_paise",
+          "active_account_holds_count",
+          "under_review_count",
+          "continued_reported_count",
+          "lea_directed_count",
+          "released_count",
+          "auto_released_count",
+          "open_breaches_count"
+        ],
+        "title": "SopMisOut",
         "type": "object"
       },
       "TenantKind": {
@@ -4476,6 +5671,48 @@
         ]
       }
     },
+    "/v1/customers/{customer_ref}/notices": {
+      "get": {
+        "operationId": "list_customer_notices_v1_customers__customer_ref__notices_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_ref",
+            "required": true,
+            "schema": {
+              "title": "Customer Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerNoticesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Customer Notices",
+        "tags": [
+          "holds"
+        ]
+      }
+    },
     "/v1/customers/{customer_ref}/payees/whitelist": {
       "post": {
         "description": "Whitelist a payee identifier with 24h cooling period.",
@@ -4676,6 +5913,530 @@
         "summary": "Upsert Customer",
         "tags": [
           "ingest"
+        ]
+      }
+    },
+    "/v1/holds": {
+      "get": {
+        "operationId": "list_holds_v1_holds_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/HoldState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Holds",
+        "tags": [
+          "holds"
+        ]
+      },
+      "post": {
+        "operationId": "propose_hold_v1_holds_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposeHoldRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose Hold",
+        "tags": [
+          "holds"
+        ]
+      }
+    },
+    "/v1/holds/{hold_id}": {
+      "get": {
+        "operationId": "get_hold_v1_holds__hold_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hold_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Hold Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Hold",
+        "tags": [
+          "holds"
+        ]
+      }
+    },
+    "/v1/holds/{hold_id}/explanations": {
+      "post": {
+        "operationId": "record_explanation_v1_holds__hold_id__explanations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hold_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Hold Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordExplanationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationResponseOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Explanation",
+        "tags": [
+          "holds"
+        ]
+      }
+    },
+    "/v1/holds/{hold_id}/lea-instructions": {
+      "post": {
+        "operationId": "apply_lea_instruction_v1_holds__hold_id__lea_instructions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hold_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Hold Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaInstructionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Lea Instruction",
+        "tags": [
+          "holds"
+        ]
+      }
+    },
+    "/v1/holds/{hold_id}/timeline": {
+      "get": {
+        "operationId": "get_hold_timeline_v1_holds__hold_id__timeline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hold_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Hold Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HoldEventOut"
+                  },
+                  "title": "Response Get Hold Timeline V1 Holds  Hold Id  Timeline Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Hold Timeline",
+        "tags": [
+          "holds"
+        ]
+      }
+    },
+    "/v1/holds/{hold_id}:approve": {
+      "post": {
+        "operationId": "approve_hold_v1_holds__hold_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hold_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Hold Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveHoldRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Hold",
+        "tags": [
+          "holds"
+        ]
+      }
+    },
+    "/v1/holds/{hold_id}:decide": {
+      "post": {
+        "operationId": "decide_hold_v1_holds__hold_id__decide_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hold_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Hold Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideHoldRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Hold",
+        "tags": [
+          "holds"
+        ]
+      }
+    },
+    "/v1/holds/{hold_id}:reject": {
+      "post": {
+        "operationId": "reject_hold_v1_holds__hold_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hold_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Hold Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectHoldRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Hold",
+        "tags": [
+          "holds"
+        ]
+      }
+    },
+    "/v1/holds/{hold_id}:second-approve": {
+      "post": {
+        "operationId": "second_approve_hold_v1_holds__hold_id__second_approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hold_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Hold Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveHoldRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Second Approve Hold",
+        "tags": [
+          "holds"
         ]
       }
     },
@@ -5119,6 +6880,122 @@
         "summary": "Submit Trusted Confirmation",
         "tags": [
           "payments"
+        ]
+      }
+    },
+    "/v1/reports/sop-breaches": {
+      "get": {
+        "operationId": "list_sop_breaches_v1_reports_sop_breaches_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "pattern": "^(json|csv)$",
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SopBreachListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Sop Breaches",
+        "tags": [
+          "holds"
+        ]
+      }
+    },
+    "/v1/reports/sop-mis": {
+      "get": {
+        "operationId": "get_sop_mis_v1_reports_sop_mis_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "pattern": "^(json|csv)$",
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SopMisOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sop Mis",
+        "tags": [
+          "holds"
         ]
       }
     },

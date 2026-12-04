@@ -12,6 +12,7 @@ from prahari.adapters.db import tables
 from prahari.adapters.db.engine import create_db_engine
 from prahari.adapters.db.repositories.auth_repo import PostgresAuthRepository
 from prahari.adapters.db.repositories.cases_repo import PostgresCasesRepository
+from prahari.adapters.db.repositories.holds_repo import PostgresHoldsRepository
 from prahari.adapters.db.repositories.ingest_repo import PostgresIngestRepository
 from prahari.adapters.db.repositories.workers_repo import PostgresJobQueueRepository
 from prahari.adapters.db.uow import platform_tx
@@ -25,6 +26,7 @@ from prahari.application.ingest.seeder import (
 )
 from prahari.application.ingest.service import IngestService
 from prahari.core.clock import SystemClock
+from prahari.core.crypto import AesGcmKeyring
 from prahari.settings import get_settings
 from prahari.workers.handlers.builtin import WorkerDeps, build_default_handlers
 from prahari.workers.runner import WorkerRuntime
@@ -166,6 +168,11 @@ async def _run_worker_async(*, once: bool) -> None:
     engine = create_db_engine(settings, worker=True)
     clock = SystemClock()
     repo = PostgresJobQueueRepository(engine)
+    holds_repo = PostgresHoldsRepository(
+        engine=engine,
+        keyring=AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID),
+        cursor_signing_key=settings.cursor_signing_key_bytes,
+    )
     handlers = build_default_handlers(
         WorkerDeps(
             clock=clock,
@@ -174,10 +181,14 @@ async def _run_worker_async(*, once: bool) -> None:
                 engine,
                 cursor_signing_key=settings.cursor_signing_key_bytes,
             ),
+            holds_repo=holds_repo,
             webhook_sender=WebhookSender(env=settings.ENV),
         )
     )
     runtime = WorkerRuntime(repo=repo, clock=clock, handlers=handlers)
+    runtime.register_sweeper(
+        lambda ts: holds_repo.sweep_due_holds(now=ts, limit=max(settings.WORKER_BATCH_SIZE, 50))
+    )
     try:
         if once:
             summary = await runtime.tick_once(batch_size=settings.WORKER_BATCH_SIZE)

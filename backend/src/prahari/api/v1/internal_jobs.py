@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import hmac
+from datetime import datetime
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict
 
 from prahari.adapters.db.engine import create_db_engine
 from prahari.adapters.db.repositories.cases_repo import PostgresCasesRepository
+from prahari.adapters.db.repositories.holds_repo import PostgresHoldsRepository
 from prahari.adapters.db.repositories.workers_repo import PostgresJobQueueRepository
 from prahari.adapters.notify.webhook import WebhookSender
 from prahari.api.security import get_clock
 from prahari.api.v1.deps_b6 import get_feature_store
-from prahari.core.crypto import constant_time_eq
+from prahari.core.crypto import AesGcmKeyring, constant_time_eq
 from prahari.core.errors import UnauthenticatedError
+from prahari.ports.holds import HoldsRepository
 from prahari.ports.workers import JobQueueRepository
 from prahari.settings import Settings
 from prahari.workers.handlers.builtin import WorkerDeps, build_default_handlers
@@ -93,16 +96,30 @@ def get_worker_runtime(request: Request) -> WorkerRuntime:
             worker_engine,
             cursor_signing_key=settings.cursor_signing_key_bytes,
         )
+    holds_repo: HoldsRepository | None = getattr(request.app.state, "holds_repo", None)
+    if holds_repo is None and worker_engine is not None:
+        holds_repo = PostgresHoldsRepository(
+            engine=worker_engine,
+            keyring=AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID),
+            cursor_signing_key=settings.cursor_signing_key_bytes,
+        )
     sender = WebhookSender(env=settings.ENV)
     handlers = build_default_handlers(
         WorkerDeps(
             clock=clock,
             feature_store=feature_store,
             cases_repo=cases_repo,
+            holds_repo=holds_repo,
             webhook_sender=sender,
         )
     )
     runtime = WorkerRuntime(repo=repo, clock=clock, handlers=handlers)
+    if holds_repo is not None:
+
+        async def _sweep_holds(ts: datetime) -> int:
+            return await holds_repo.sweep_due_holds(now=ts, limit=max(settings.WORKER_BATCH_SIZE, 50))
+
+        runtime.register_sweeper(_sweep_holds)
     request.app.state.worker_runtime = runtime
     return runtime
 

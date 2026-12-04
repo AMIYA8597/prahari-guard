@@ -48,7 +48,9 @@
 - Closing a `MULE_SUSPECT` case as `CLOSED_CONFIRMED` inspects `prahari.str_reports` for a `READY`/`FILED_SIMULATED` draft and automatically enqueues a deduplicated `str.check_due` compliance job if none exists, keeping human compliance gates intact.
 
 ## Phase B9 — SOP hold engine
-- *(To be completed in B9)*
+- Implements the RBI Draft KYC Amendment (11 Sep 2026) SOP state machine purely in `domain/holds.py` driven by validated YAML (`backend/config/sop/rbi_draft_2026_09_11.yaml` for I-01..I-10), enforcing ₹1,000 minimum threshold, balance-capped amount holds (`I-08`), excluded-account checks, and four-eyes two-approver controls (`NODAL_OFFICER` + distinct `COMPLIANCE_OFFICER`) for last-resort `ACCOUNT`-level holds (`I-10`).
+- Customer notices render through Jinja2 `SandboxedEnvironment` + `StrictUndefined` from 39 multilingual `.IN_APP.j2` templates (`en` `APPROVED`; `hi`/`bn` marked `NEEDS_NATIVE_REVIEW`) with last-4 masked account numbers and synthetic nodal-officer details, stored AES-256-GCM encrypted in `prahari.notices` and delivered asynchronously via `hold.notice_due` outbox jobs.
+- Deadlines are stored as `next_deadline_at`/`next_deadline_kind` data so overdue transitions sweep idempotently via `FOR UPDATE SKIP LOCKED` stamping `effective_at = deadline` (auto-release on IST day 31 capped at day 60, missed explanations transitioning at EOD day 20, `DECISION_LATE`/`NOTICE_LATE`/`HOLD_EXCEEDED_MAX`/`STR_MISSING_FOR_CONFIRMED_MULE` logged in `prahari.sop_breaches`, and live JSON/CSV MIS aggregation).
 
 ## Phase B10 — Complaints, golden-hour trace, recommendations, graph API
 - *(To be completed in B10)*

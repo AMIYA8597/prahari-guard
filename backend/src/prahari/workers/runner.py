@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import structlog
 
@@ -50,6 +50,11 @@ class WorkerRuntime:
         self._handlers = dict(handlers)
         self._worker_id = worker_id
         self._subscribers = subscribers or TOPIC_SUBSCRIBERS
+        self._sweepers: list[Callable[[datetime], Awaitable[int]]] = []
+
+    def register_sweeper(self, fn: Callable[[datetime], Awaitable[int]]) -> None:
+        """Register an additional deadline sweeper invoked on every tick."""
+        self._sweepers.append(fn)
 
     def register_handler(self, kind: str, fn: Callable[[JobRecord], Awaitable[None]]) -> None:
         """Register or override a job kind handler."""
@@ -65,6 +70,8 @@ class WorkerRuntime:
             now=now,
         )
         swept = await self._repo.sweep_due_payments(now=now)
+        for sw in self._sweepers:
+            await sw(now)
         claimed = await self._repo.claim_jobs(
             worker_id=self._worker_id,
             limit=batch_size,

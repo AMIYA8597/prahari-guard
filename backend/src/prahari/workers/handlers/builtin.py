@@ -14,6 +14,7 @@ from prahari.application.cases.service import MuleMonitorService
 from prahari.core.clock import Clock
 from prahari.ports.cases import CasesRepository
 from prahari.ports.feature_store import FeatureStore
+from prahari.ports.holds import HoldsRepository
 from prahari.ports.workers import JobRecord
 
 _LOG = structlog.get_logger(__name__)
@@ -47,6 +48,7 @@ class WorkerDeps:
     clock: Clock
     feature_store: FeatureStore | None = None
     cases_repo: CasesRepository | None = None
+    holds_repo: HoldsRepository | None = None
     webhook_sender: WebhookSender | None = None
     webhook_secrets: dict[UUID, tuple[str, str, bytes]] | None = None
 
@@ -117,6 +119,30 @@ def build_default_handlers(deps: WorkerDeps) -> dict[str, JobHandlerFn]:
             return
         await _log_only(job)
 
+    async def _notice_deliver(job: JobRecord) -> None:
+        nid = job.payload.get("notice_id")
+        if deps.holds_repo is not None and job.tenant_id is not None and isinstance(nid, str) and nid:
+            await deps.holds_repo.mark_notice_delivered(
+                tenant_id=job.tenant_id,
+                notice_id=UUID(nid),
+                at=deps.clock.now(),
+            )
+        await _log_only(job)
+
+    async def _str_check_due(job: JobRecord) -> None:
+        if deps.holds_repo is not None and job.tenant_id is not None:
+            raw_hold = job.payload.get("hold_id")
+            raw_case = job.payload.get("case_id")
+            hold_uuid = UUID(raw_hold) if isinstance(raw_hold, str) and raw_hold else None
+            case_uuid = UUID(raw_case) if isinstance(raw_case, str) and raw_case else None
+            await deps.holds_repo.check_str_compliance(
+                tenant_id=job.tenant_id,
+                hold_id=hold_uuid,
+                case_id=case_uuid,
+                at=deps.clock.now(),
+            )
+        await _log_only(job)
+
     handlers: dict[str, JobHandlerFn] = {
         "payment.decided.audit": _log_only,
         "payment.state_changed.audit": _log_only,
@@ -127,7 +153,8 @@ def build_default_handlers(deps: WorkerDeps) -> dict[str, JobHandlerFn]:
         "mule.alert.evaluate": _log_only,
         "alert.case.link": _log_only,
         "hold.audit.sync": _log_only,
-        "notice.deliver": _log_only,
+        "notice.deliver": _notice_deliver,
+        "str.check_due": _str_check_due,
         "trace.run": _log_only,
         "consortium.aggregate": _log_only,
         "policy.audit.sync": _log_only,

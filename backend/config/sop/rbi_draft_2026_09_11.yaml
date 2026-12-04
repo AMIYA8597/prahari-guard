@@ -1,0 +1,31 @@
+sop_version: "RBI-KYC-AMEND-DRAFT-2026-09-11"
+source_url: "https://www.rbi.org.in/scripts/bs_viewcontent.aspx?Id=5170"
+status: DRAFT
+implement_by: "2027-04-01"
+min_amount_paise: 100000
+excluded_account_types: [NODAL, POOL, ESCROW, SPECIAL_PURPOSE]
+day_counting: CALENDAR_DAYS_IST
+timezone: Asia/Kolkata
+notify:
+  digital_sla_minutes: 5
+  non_digital: END_OF_NEXT_DAY
+explanation_window_days: 20
+decision_after_explanation_days: 10
+decision_without_explanation_days: 30
+continuation_wait_days: 30
+auto_release_on_day: 31
+max_hold_days: 60
+reference_date_source: CONTINUE_DECISION_AT
+late_explanation_policy: ACCEPT_AS_INFORMATION
+missed_decision_policy: BREACH_AND_ESCALATE
+account_level:
+  requires_second_approval: true
+  second_approver_role: COMPLIANCE_OFFICER
+  min_justification_chars: 80
+retention:
+  years_from_hold: 5
+  years_from_account_closure: 10
+  rule: MAX
+grievance_resolution_days: 30
+str_required_when_mule_established: true
+str_check_after_days: 7          # demo internal control; verify the statutory STR timeline with current FIU-IND guidance
