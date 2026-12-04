@@ -13,7 +13,9 @@
 - Partitioned high-volume tables (`transactions`, `payment_decisions`) use monthly range partitions with no default partition so missing partitions fail loudly; append-only event/audit tables enforce immutability via `REVOKE UPDATE` + `BEFORE UPDATE OR DELETE` triggers.
 
 ## Phase B2 — Core platform
-- *(To be completed in B2)*
+- Every financial value uses integer paise (`Paise` `NewType` + `largest_remainder_allocate`), and every timestamp uses UTC with injected `Clock` + `Asia/Kolkata` SOP day-counting (`eod_ist`/`sod_ist`), avoiding float drift and midnight boundary bugs.
+- Keyed HMAC blind indexes (`BlindIndexer`) and key-id-prefixed AES-256-GCM encryption (`AesGcmKeyring`) support zero-downtime key rotation while structlog's trailing redaction processor strips Indian mobiles, VPAs, emails, and account digits before JSON output.
+- RFC 9457 `application/problem+json` error handlers, streaming `BodyLimitMiddleware`, `RequestIdMiddleware`, `Server-Timing`, and Prometheus `/metrics` establish uniform observability and safe failure contracts across all routes.
 
 ## Phase B3 — Authentication, authorisation, rate limiting, idempotency
 - *(To be completed in B3)*
