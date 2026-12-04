@@ -210,24 +210,6 @@ Interview notes:
 Next: B10
 
 
-## Phase B10 report — Complaints, golden-hour trace, recommendations, graph API
-Plan followed: yes (implemented S9.11 pure taint engine in `domain/trace.py`, `ports/trace.py`, `adapters/db/repositories/trace_repo.py` with `network_tx` ledger preloading & tenant-isolated recommendations, `TraceService`, `/v1/complaints`, `/v1/traces/{id}`, `/v1/traces/{id}/recommendations`, `/v1/trace-recommendations/{id}:accept|:reject`, `/v1/graph/accounts/{id}/neighbourhood`, `trace.run` worker wiring, property tests `T-TRC-01..08`, API/stub-DB tests, and Postgres integration test awaiting Docker Desktop)
-Done:
-- Implemented `domain/trace.py` with event-driven priority-queue taint propagation supporting `HAIRCUT`, `FIFO`, and `LIFO` strategies, `EXIT_RAILS` handling, largest-remainder allocation for exact integer-paise conservation, hop/node/debit truncation caps, and deterministic ranking (`first_arrival_at`, `recoverable_paise DESC`).
-- Implemented `ports/trace.py`, `adapters/db/repositories/trace_repo.py`, `application/trace/service.py`, `api/schemas/trace.py`, and `api/v1/trace.py`, wiring `trace.run` into `workers/handlers/builtin.py`, `api/v1/internal_jobs.py`, `cli/app.py`, and `main.py`.
-- Enforced strict tenant isolation: complaint filing and trace status belong to the originating bank, while each bank only views/acts on `trace_recommendations` for accounts owned by that tenant (cross-tenant access returns `404`), and accepting a recommendation creates a `PROPOSED` hold gated by `compute_effective_amount_paise`.
-Files created/changed: `backend/src/prahari/domain/trace.py`, `backend/src/prahari/ports/trace.py`, `backend/src/prahari/adapters/db/repositories/trace_repo.py`, `backend/src/prahari/application/trace/__init__.py`, `backend/src/prahari/application/trace/service.py`, `backend/src/prahari/api/schemas/trace.py`, `backend/src/prahari/api/v1/trace.py`, `backend/src/prahari/workers/handlers/builtin.py`, `backend/src/prahari/api/v1/internal_jobs.py`, `backend/src/prahari/cli/app.py`, `backend/src/prahari/main.py`, `backend/tests/factories/trace_fakes.py`, `backend/tests/unit/test_trace_domain.py`, `backend/tests/property/test_trace_properties.py`, `backend/tests/api/test_trace.py`, `backend/tests/integration/test_trace_db.py`, `docs/openapi.json`, `docs/interview-notes.md`, `docs/progress.md`
-Commands run and results: lint=ok (ruff format-check + ruff check passed on 165 files), mypy=ok (`mypy --strict src` 0 issues in 115 files), unit+property+api=103 passed (57 unit/property + 46 api), integration=0 run (21 deselected; awaiting Docker Desktop), sec=ok (bandit 0 issues, pip-audit 0 vulnerabilities), coverage domain=93.00% overall=86.42%
-Key tests added: `test_fifo_lifo_haircut_and_exit_rails`, `test_trace_caps_cycles_and_minimum_thresholds`, `test_haircut_exact_paise_conservation`, `test_complaint_to_cross_bank_trace_and_tenant_scoped_recommendations`, `test_postgres_trace_repo_with_stub_engine`, `test_postgres_trace_cross_bank_rls_and_recommendations`
-Open issues / risks:
-- `test_trace_db.py` (`test_postgres_trace_cross_bank_rls_and_recommendations`) alongside prior B1–B9 integration tests awaits Docker Desktop running (`poe db-start; poe db-reset; poe test-int`).
-Interview notes:
-- S9.11 taint propagation preserves exact integer-paise conservation invariants (`seed == remaining_recoverable + exited + untraceable`) across splits and exit rails without floating-point drift.
-- Cross-bank trace execution uses `network_tx` (`app.scope = 'network'`) safely while persisting each resulting `trace_recommendation` strictly under the beneficiary account's `tenant_id` so banks never learn competitor balances or recommendations.
-- Recommendation acceptance is idempotent and non-destructive: it transitions `PENDING -> ACCEPTED` atomically and creates a `PROPOSED` hold subject to the bank's own analyst/nodal approval workflow and live balance cap.
-Next: B11
-
-
 ## Phase B10 report — Complaints, golden-hour trace, recommendations & graph API
 Plan followed: yes (reconciled concurrent interface drafts onto unified `TraceRepository` + `domain/trace.py` contracts)
 Done:
