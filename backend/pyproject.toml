@@ -133,7 +133,10 @@ dev = "uvicorn prahari.main:create_app --factory --reload --port 8000"
 worker = "python -m prahari.workers.runner"
 db-start = { cmd = "npx --yes supabase start", cwd = ".." }
 db-stop = { cmd = "npx --yes supabase stop", cwd = ".." }
-db-reset = { cmd = "npx --yes supabase db reset", cwd = ".." }
+db-reset-raw = { cmd = "npx --yes supabase db reset", cwd = ".." }
+db-set-roles = "python scripts/set_db_role_passwords.py"
+db-vault-secret = "python scripts/create_vault_secret.py"  # pragma: allowlist secret
+db-reset = ["db-reset-raw", "db-set-roles", "db-vault-secret"]
 openapi = "python scripts/export_openapi.py"
 
 [dependency-groups]

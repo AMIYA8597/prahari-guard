@@ -922,3 +922,60 @@ select cron.schedule('prahari-purge',       '30 0 * * *', $$delete from prahari.
 ```
 
 Local development: insert `app_config('tick', '{"url":"http://host.docker.internal:8000/internal/jobs/tick"}')` from `supabase/seed.sql`; create the Vault secret with `select vault.create_secret('<value>', 'prahari_tick_secret');` from a local-only script that reads the value from `.env` (never commit the value).
+
+
+---
+
+## Target Postgres Version & Architecture Notes (Phase B1)
+
+- **Target Supabase Postgres major version:** `17` (configured in `supabase/config.jsonc` `db.major_version`).
+- **Extension placement:** `pgcrypto` and `pg_net` in `extensions` / `net` schema; `pg_cron` in `pg_catalog` (creating `cron` schema).
+
+### Entity Relationship Diagram (Core Entities)
+
+```mermaid
+erDiagram
+    TENANTS ||--o{ MEMBERSHIPS : has
+    TENANTS ||--o{ API_CLIENTS : owns
+    TENANTS ||--o{ CUSTOMERS : owns
+    CUSTOMERS ||--o{ TRUSTED_CONTACTS : designates
+    CUSTOMERS ||--o{ ACCOUNTS : holds
+    CUSTOMERS ||--o{ LIQUIDITY_EVENTS : triggers
+    CUSTOMERS ||--o{ COMPLAINTS : files
+    ACCOUNTS ||--o{ ACCOUNT_VPAS : binds
+    ACCOUNTS ||--o{ PAYEE_EDGES : tracks
+    ACCOUNTS ||--o{ MULE_FEATURES : aggregates
+    ACCOUNTS ||--o{ MULE_SCORES : scores
+    ACCOUNTS ||--o{ ALERTS : subjects
+    ACCOUNTS ||--o{ CASES : subjects
+    ACCOUNTS ||--o{ HOLDS : freezes
+    CASES ||--o{ ALERTS : groups
+    CASES ||--o{ CASE_NOTES : records
+    CASES ||--o{ CASE_EVENTS : audits
+    CASES ||--o{ HOLDS : initiates
+    CASES ||--o{ AI_DRAFTS : drafts
+    CASES ||--o{ STR_REPORTS : files
+    HOLDS ||--o{ HOLD_EVENTS : audits
+    HOLDS ||--o{ HOLD_EXPLANATIONS : receives
+    HOLDS ||--o{ LEA_INSTRUCTIONS : follows
+    HOLDS ||--o{ NOTICES : dispatches
+    HOLDS ||--o{ SOP_BREACHES : flags
+    HOLDS ||--o{ NCRP_REPORTS : escalates
+    COMPLAINTS ||--o{ TRACES : starts
+    TRACES ||--o{ TRACE_RECOMMENDATIONS : produces
+    TRACE_RECOMMENDATIONS }o--o| HOLDS : proposes
+```
+
+### RLS Model (Roles × Scopes)
+
+| Role | `tenant` (`app.tenant_id = <uuid>`) | `tenant` (`app.tenant_id` unset) | `network` | `consortium` | `platform` |
+| --- | --- | --- | --- | --- | --- |
+| `prahari_api` | Read/write own tenant across 34 tenant tables + `audit_log`; `consortium_lookup()` RPC only | Fail-closed (0 rows across all tenant tables & `audit_log`); pre-tenant auth via `SECURITY DEFINER` RPCs (B3) | Blocked from network tables | Blocked unless scoped by hub handler | Read/write `tenants` + platform `audit_log` + consortium/feed tables |
+| `prahari_worker` | Same tenant isolation as `prahari_api` | Fail-closed on tenant tables; full access to `jobs` & `outbox` | Read `transactions` & `accounts`, insert `trace_recommendations`, read/write `traces` | Read/write consortium & risk feed tables | Full `tenants` read + platform `audit_log` |
+| `prahari_readonly` | `SELECT` only (reporting / audit inspection) | `SELECT` only | `SELECT` only | `SELECT` only | `SELECT` only |
+
+### Partitioning & Retention
+
+- **Monthly range partitions:** `prahari.transactions` (partitioned by `occurred_at`) and `prahari.payment_decisions` (partitioned by `created_at`). `prahari.ensure_monthly_partitions()` maintains previous, current, and 2 future months daily via `pg_cron` (`prahari-partitions`). No default partition exists so missing partitions fail loudly. App roles receive no direct grants on child partition tables; all access goes through the parent tables.
+- **Append-only guarantees:** `audit_log`, `payment_events`, `hold_events`, and `case_events` revoke `UPDATE` from `prahari_api`/`prahari_worker` and attach `BEFORE UPDATE OR DELETE` trigger `prahari.forbid_mutation()`. `payment_decisions` enforces immutability of evidence fields (`feature_snapshot`, `payer_score`, `reason_codes`, `policy_hash`) via `prahari.protect_decision_snapshot()`.
+- **SOP retention:** `holds.retention_until` enforces `max(date_ist(placed_at) + 5 years, account.closed_at + 10 years)` per SOP interpretation I-07.

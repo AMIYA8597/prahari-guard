@@ -8,7 +8,9 @@
 - Ten initial ADRs document key architectural trade-offs (monolith vs microservices, Supabase SQL migrations vs Alembic, SQLAlchemy Core vs ORM, Postgres outbox/queue, free-tier sweepers, integer paise, keyed HMAC vs OPRF).
 
 ## Phase B1 — Database schema, roles, RLS and partitions
-- *(To be completed in B1)*
+- Multi-tenant isolation uses defence in depth: application transactions set `app.tenant_id` locally while Postgres `FORCE ROW LEVEL SECURITY` restricts least-privilege roles (`prahari_api`, `prahari_worker`) so any missing `WHERE` clause fails closed with 0 rows or SQLSTATE `42501`.
+- Cross-bank consortium data is hidden from tenant-scoped direct `SELECT`s and exposed only through `SECURITY DEFINER` function `prahari.consortium_lookup()` with `SET search_path = ''` and a 500-ID cap.
+- Partitioned high-volume tables (`transactions`, `payment_decisions`) use monthly range partitions with no default partition so missing partitions fail loudly; append-only event/audit tables enforce immutability via `REVOKE UPDATE` + `BEFORE UPDATE OR DELETE` triggers.
 
 ## Phase B2 — Core platform
 - *(To be completed in B2)*

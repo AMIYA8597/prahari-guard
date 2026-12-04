@@ -1,0 +1,370 @@
+"""Domain enumerations mirrored against Postgres CHECK constraints."""
+
+from enum import StrEnum
+
+
+class TenantKind(StrEnum):
+    BANK = "BANK"
+    CONSORTIUM_HUB = "CONSORTIUM_HUB"
+    PLATFORM = "PLATFORM"
+
+
+class Role(StrEnum):
+    ANALYST = "ANALYST"
+    NODAL_OFFICER = "NODAL_OFFICER"
+    COMPLIANCE_OFFICER = "COMPLIANCE_OFFICER"
+    BANK_ADMIN = "BANK_ADMIN"
+    AUDITOR = "AUDITOR"
+    CONSORTIUM_OPERATOR = "CONSORTIUM_OPERATOR"
+    PLATFORM_ADMIN = "PLATFORM_ADMIN"
+
+
+class ApiClientStatus(StrEnum):
+    ACTIVE = "ACTIVE"
+    REVOKED = "REVOKED"
+
+
+class CustomerType(StrEnum):
+    INDIVIDUAL = "INDIVIDUAL"
+    BUSINESS = "BUSINESS"
+
+
+class Language(StrEnum):
+    EN = "en"
+    HI = "hi"
+    BN = "bn"
+
+
+class KycRiskCategory(StrEnum):
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+
+
+class AccountType(StrEnum):
+    INDIVIDUAL = "INDIVIDUAL"
+    SOLE_PROPRIETORSHIP = "SOLE_PROPRIETORSHIP"
+    PARTNERSHIP = "PARTNERSHIP"
+    COMPANY = "COMPANY"
+    TRUST = "TRUST"
+    NODAL = "NODAL"
+    POOL = "POOL"
+    ESCROW = "ESCROW"
+    SPECIAL_PURPOSE = "SPECIAL_PURPOSE"
+
+
+class AccountStatus(StrEnum):
+    ACTIVE = "ACTIVE"
+    DORMANT = "DORMANT"
+    CLOSED = "CLOSED"
+
+
+class LiquidityEventKind(StrEnum):
+    FD_PREMATURE_CLOSURE = "FD_PREMATURE_CLOSURE"
+    RD_PREMATURE_CLOSURE = "RD_PREMATURE_CLOSURE"
+    LOAN_TOPUP = "LOAN_TOPUP"
+    OVERDRAFT_DRAWDOWN = "OVERDRAFT_DRAWDOWN"
+    INSURANCE_SURRENDER = "INSURANCE_SURRENDER"
+    MF_REDEMPTION = "MF_REDEMPTION"
+
+
+class PaymentRail(StrEnum):
+    UPI = "UPI"
+    IMPS = "IMPS"
+    NEFT = "NEFT"
+    RTGS = "RTGS"
+    INTRA = "INTRA"
+    ATM_CASH = "ATM_CASH"
+    CARD_POS = "CARD_POS"
+    CARD_ECOM = "CARD_ECOM"
+
+
+class TxnDirection(StrEnum):
+    DEBIT = "DEBIT"
+    CREDIT = "CREDIT"
+
+
+class CounterpartyKind(StrEnum):
+    VPA = "VPA"
+    ACCOUNT = "ACCOUNT"
+    MERCHANT = "MERCHANT"
+    CASH = "CASH"
+    CARD_NETWORK = "CARD_NETWORK"
+
+
+class TxnChannel(StrEnum):
+    MOBILE_APP = "MOBILE_APP"
+    NET_BANKING = "NET_BANKING"
+    BRANCH = "BRANCH"
+    ATM = "ATM"
+    POS = "POS"
+    API = "API"
+
+
+class TxnStatus(StrEnum):
+    COMPLETED = "COMPLETED"
+    REVERSED = "REVERSED"
+    FAILED = "FAILED"
+
+
+class DecisionAction(StrEnum):
+    ALLOW = "ALLOW"
+    WARN = "WARN"
+    DELAY = "DELAY"
+    TRUSTED_CONFIRM = "TRUSTED_CONFIRM"
+    HOLD_FOR_REVIEW = "HOLD_FOR_REVIEW"
+    DECLINE = "DECLINE"
+
+
+class PaymentState(StrEnum):
+    APPROVED = "APPROVED"
+    DELAYED = "DELAYED"
+    AWAITING_TRUSTED_CONFIRMATION = "AWAITING_TRUSTED_CONFIRMATION"
+    UNDER_REVIEW = "UNDER_REVIEW"
+    DECLINED = "DECLINED"
+    CANCELLED = "CANCELLED"
+    EXPIRED = "EXPIRED"
+    EXECUTED = "EXECUTED"
+    FAILED = "FAILED"
+
+
+class ActorType(StrEnum):
+    USER = "USER"
+    API_CLIENT = "API_CLIENT"
+    SYSTEM = "SYSTEM"
+    AGENT = "AGENT"
+
+
+class PolicyStatus(StrEnum):
+    DRAFT = "DRAFT"
+    PENDING_APPROVAL = "PENDING_APPROVAL"
+    SHADOW = "SHADOW"
+    ACTIVE = "ACTIVE"
+    RETIRED = "RETIRED"
+
+
+class ModelKind(StrEnum):
+    PAYER_APP = "PAYER_APP"
+    PAYEE_MULE = "PAYEE_MULE"
+
+
+class ModelFormat(StrEnum):
+    BUILTIN = "BUILTIN"
+    ONNX = "ONNX"
+
+
+class ModelStatus(StrEnum):
+    REGISTERED = "REGISTERED"
+    SHADOW = "SHADOW"
+    CHAMPION = "CHAMPION"
+    RETIRED = "RETIRED"
+
+
+class MobileRiskLevel(StrEnum):
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+    VERY_HIGH = "VERY_HIGH"
+
+
+class IdentifierType(StrEnum):
+    MOBILE = "MOBILE"
+    VPA = "VPA"
+    ACCOUNT = "ACCOUNT"
+    DEVICE = "DEVICE"
+
+
+class ConsortiumRiskLevel(StrEnum):
+    WATCH = "WATCH"
+    SUSPECT = "SUSPECT"
+    CONFIRMED_MULE = "CONFIRMED_MULE"
+    CLEARED = "CLEARED"
+
+
+class ConsortiumSignal(StrEnum):
+    MULE_SUSPECT = "MULE_SUSPECT"
+    MULE_CONFIRMED = "MULE_CONFIRMED"
+    RELEASED_GENUINE = "RELEASED_GENUINE"
+    FRAUD_VICTIM_PAYEE = "FRAUD_VICTIM_PAYEE"
+
+
+class ConsortiumLinkType(StrEnum):
+    SAME_ACCOUNT = "SAME_ACCOUNT"
+    SHARED_DEVICE = "SHARED_DEVICE"
+    FUND_FLOW = "FUND_FLOW"
+
+
+class ClusterRiskLevel(StrEnum):
+    WATCH = "WATCH"
+    SUSPECT = "SUSPECT"
+    CONFIRMED_MULE = "CONFIRMED_MULE"
+
+
+class AlertKind(StrEnum):
+    PAYER_APP_RISK = "PAYER_APP_RISK"
+    PAYEE_MULE_RISK = "PAYEE_MULE_RISK"
+    CONSORTIUM_MATCH = "CONSORTIUM_MATCH"
+    COMPLAINT_TRACE = "COMPLAINT_TRACE"
+    SOP_BREACH = "SOP_BREACH"
+
+
+class AlertSeverity(StrEnum):
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+    CRITICAL = "CRITICAL"
+
+
+class AlertStatus(StrEnum):
+    OPEN = "OPEN"
+    LINKED = "LINKED"
+    DISMISSED = "DISMISSED"
+
+
+class CaseKind(StrEnum):
+    APP_VICTIM = "APP_VICTIM"
+    MULE_SUSPECT = "MULE_SUSPECT"
+    COMPLAINT_TRACE = "COMPLAINT_TRACE"
+
+
+class CaseStatus(StrEnum):
+    NEW = "NEW"
+    IN_REVIEW = "IN_REVIEW"
+    ACTION_PENDING_APPROVAL = "ACTION_PENDING_APPROVAL"
+    ACTIONED = "ACTIONED"
+    CLOSED_CONFIRMED = "CLOSED_CONFIRMED"
+    CLOSED_FALSE_POSITIVE = "CLOSED_FALSE_POSITIVE"
+    CLOSED_NO_ACTION = "CLOSED_NO_ACTION"
+
+
+class HoldScope(StrEnum):
+    AMOUNT = "AMOUNT"
+    ACCOUNT = "ACCOUNT"
+
+
+class HoldBasis(StrEnum):
+    SUSPECTED_MULE_TRANSACTION = "SUSPECTED_MULE_TRANSACTION"
+    SUSPECTED_MULE_ACCOUNT = "SUSPECTED_MULE_ACCOUNT"
+    LEA_INSTRUCTION = "LEA_INSTRUCTION"
+
+
+class HoldState(StrEnum):
+    PROPOSED = "PROPOSED"
+    PENDING_SECOND_APPROVAL = "PENDING_SECOND_APPROVAL"
+    REJECTED_PROPOSAL = "REJECTED_PROPOSAL"
+    ACTIVE_AWAITING_EXPLANATION = "ACTIVE_AWAITING_EXPLANATION"
+    UNDER_REVIEW = "UNDER_REVIEW"
+    CONTINUED_REPORTED = "CONTINUED_REPORTED"
+    LEA_DIRECTED = "LEA_DIRECTED"
+    RELEASED = "RELEASED"
+    AUTO_RELEASED = "AUTO_RELEASED"
+
+
+class HoldDecision(StrEnum):
+    REMOVE = "REMOVE"
+    CONTINUE_AND_REPORT = "CONTINUE_AND_REPORT"
+    COMPLY_LEA = "COMPLY_LEA"
+
+
+class ExplanationChannel(StrEnum):
+    BRANCH = "BRANCH"
+    EMAIL = "EMAIL"
+    IN_APP = "IN_APP"
+    LETTER = "LETTER"
+
+
+class LeaInstructionType(StrEnum):
+    CONTINUE_HOLD = "CONTINUE_HOLD"
+    RELEASE = "RELEASE"
+    HOLD_ACCOUNT = "HOLD_ACCOUNT"
+
+
+class NoticeChannel(StrEnum):
+    SMS = "SMS"
+    EMAIL = "EMAIL"
+    IN_APP = "IN_APP"
+    LETTER = "LETTER"
+
+
+class NoticeDeliveryStatus(StrEnum):
+    QUEUED = "QUEUED"
+    SENT = "SENT"
+    DELIVERED = "DELIVERED"
+    FAILED = "FAILED"
+    SIMULATED = "SIMULATED"
+
+
+class SopBreachKind(StrEnum):
+    NOTICE_LATE = "NOTICE_LATE"
+    DECISION_LATE = "DECISION_LATE"
+    DECISION_NOTICE_LATE = "DECISION_NOTICE_LATE"
+    HOLD_EXCEEDED_MAX = "HOLD_EXCEEDED_MAX"
+    ACCOUNT_LEVEL_WITHOUT_SECOND_APPROVAL = "ACCOUNT_LEVEL_WITHOUT_SECOND_APPROVAL"
+    STR_MISSING_FOR_CONFIRMED_MULE = "STR_MISSING_FOR_CONFIRMED_MULE"
+    NCRP_REPORT_MISSING = "NCRP_REPORT_MISSING"
+    GRIEVANCE_LATE = "GRIEVANCE_LATE"
+
+
+class ComplaintStatus(StrEnum):
+    RECEIVED = "RECEIVED"
+    TRACING = "TRACING"
+    TRACED = "TRACED"
+    ACTIONED = "ACTIONED"
+    CLOSED = "CLOSED"
+
+
+class TraceStrategy(StrEnum):
+    HAIRCUT = "HAIRCUT"
+    FIFO = "FIFO"
+    LIFO = "LIFO"
+
+
+class TraceStatus(StrEnum):
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    DONE = "DONE"
+    FAILED = "FAILED"
+
+
+class RecommendationStatus(StrEnum):
+    PENDING = "PENDING"
+    ACCEPTED = "ACCEPTED"
+    REJECTED = "REJECTED"
+    EXPIRED = "EXPIRED"
+
+
+class DraftKind(StrEnum):
+    CASE_NARRATIVE = "CASE_NARRATIVE"
+    CUSTOMER_NOTICE = "CUSTOMER_NOTICE"
+    STR_DRAFT = "STR_DRAFT"
+    NCRP_SUMMARY = "NCRP_SUMMARY"
+
+
+class DraftStatus(StrEnum):
+    DRAFT = "DRAFT"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    SUPERSEDED = "SUPERSEDED"
+
+
+class StrReportStatus(StrEnum):
+    DRAFT = "DRAFT"
+    READY = "READY"
+    FILED_SIMULATED = "FILED_SIMULATED"
+
+
+class NcrpReportStatus(StrEnum):
+    DRAFT = "DRAFT"
+    SUBMITTED_SIMULATED = "SUBMITTED_SIMULATED"
+
+
+class JobStatus(StrEnum):
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    DEAD = "DEAD"
+
+
+class IdempotencyStatus(StrEnum):
+    IN_PROGRESS = "IN_PROGRESS"
+    COMPLETED = "COMPLETED"
