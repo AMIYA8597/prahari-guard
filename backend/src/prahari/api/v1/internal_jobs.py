@@ -8,9 +8,11 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict
 
 from prahari.adapters.db.engine import create_db_engine
+from prahari.adapters.db.repositories.cases_repo import PostgresCasesRepository
 from prahari.adapters.db.repositories.workers_repo import PostgresJobQueueRepository
 from prahari.adapters.notify.webhook import WebhookSender
 from prahari.api.security import get_clock
+from prahari.api.v1.deps_b6 import get_feature_store
 from prahari.core.crypto import constant_time_eq
 from prahari.core.errors import UnauthenticatedError
 from prahari.ports.workers import JobQueueRepository
@@ -73,9 +75,9 @@ def get_worker_runtime(request: Request) -> WorkerRuntime:
 
     settings: Settings = request.app.state.settings
     clock = get_clock(request)
+    worker_engine = getattr(request.app.state, "worker_db_engine", None)
     repo: JobQueueRepository | None = getattr(request.app.state, "job_queue_repo", None)
     if repo is None:
-        worker_engine = getattr(request.app.state, "worker_db_engine", None)
         if worker_engine is None:
             worker_engine = create_db_engine(settings, worker=True)
             request.app.state.worker_db_engine = worker_engine
@@ -83,9 +85,22 @@ def get_worker_runtime(request: Request) -> WorkerRuntime:
         request.app.state.job_queue_repo = repo
 
     feature_store = getattr(request.app.state, "feature_store", None)
+    if feature_store is None:
+        feature_store = get_feature_store(request)
+    cases_repo = getattr(request.app.state, "cases_repo", None)
+    if cases_repo is None and worker_engine is not None:
+        cases_repo = PostgresCasesRepository(
+            worker_engine,
+            cursor_signing_key=settings.cursor_signing_key_bytes,
+        )
     sender = WebhookSender(env=settings.ENV)
     handlers = build_default_handlers(
-        WorkerDeps(clock=clock, feature_store=feature_store, webhook_sender=sender)
+        WorkerDeps(
+            clock=clock,
+            feature_store=feature_store,
+            cases_repo=cases_repo,
+            webhook_sender=sender,
+        )
     )
     runtime = WorkerRuntime(repo=repo, clock=clock, handlers=handlers)
     request.app.state.worker_runtime = runtime

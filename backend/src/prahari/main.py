@@ -26,6 +26,7 @@ from prahari.api.v1.admin_auth import router as admin_auth_router
 from prahari.api.v1.admin_models import router as admin_models_router
 from prahari.api.v1.admin_policies import router as admin_policies_router
 from prahari.api.v1.admin_risk_feeds import router as admin_risk_feeds_router
+from prahari.api.v1.cases import router as cases_router
 from prahari.api.v1.customers import router as customers_router
 from prahari.api.v1.health import router as health_router
 from prahari.api.v1.ingest import router as ingest_router
@@ -115,6 +116,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(customers_router)
     app.include_router(admin_policies_router)
     app.include_router(admin_models_router)
+    app.include_router(cases_router)
     app.include_router(internal_jobs_router)
     _configure_otel(app, cfg)
     return app

@@ -11,9 +11,11 @@ from sqlalchemy import select
 from prahari.adapters.db import tables
 from prahari.adapters.db.engine import create_db_engine
 from prahari.adapters.db.repositories.auth_repo import PostgresAuthRepository
+from prahari.adapters.db.repositories.cases_repo import PostgresCasesRepository
 from prahari.adapters.db.repositories.ingest_repo import PostgresIngestRepository
 from prahari.adapters.db.repositories.workers_repo import PostgresJobQueueRepository
 from prahari.adapters.db.uow import platform_tx
+from prahari.adapters.features.postgres_store import PostgresFeatureStore
 from prahari.adapters.notify.webhook import WebhookSender
 from prahari.application.admin_auth import IssueApiClientInput, issue_api_client
 from prahari.application.ingest.seeder import (
@@ -164,7 +166,17 @@ async def _run_worker_async(*, once: bool) -> None:
     engine = create_db_engine(settings, worker=True)
     clock = SystemClock()
     repo = PostgresJobQueueRepository(engine)
-    handlers = build_default_handlers(WorkerDeps(clock=clock, webhook_sender=WebhookSender(env=settings.ENV)))
+    handlers = build_default_handlers(
+        WorkerDeps(
+            clock=clock,
+            feature_store=PostgresFeatureStore(engine),
+            cases_repo=PostgresCasesRepository(
+                engine,
+                cursor_signing_key=settings.cursor_signing_key_bytes,
+            ),
+            webhook_sender=WebhookSender(env=settings.ENV),
+        )
+    )
     runtime = WorkerRuntime(repo=repo, clock=clock, handlers=handlers)
     try:
         if once:

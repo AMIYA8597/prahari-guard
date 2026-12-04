@@ -43,7 +43,9 @@
 - Outbound webhook delivery validates every target URL and resolved DNS IP against SSRF blocks (`localhost`, loopback, RFC1918 private ranges, `169.254/16` metadata links, non-HTTPS outside `dev`/`test`) and signs requests with `X-Prahari-Webhook-Signature: t=<unix>,v1=<hex>`.
 
 ## Phase B8 — Mule monitoring, alerts, cases
-- *(To be completed in B8)*
+- Mule monitoring evaluates `MuleFeatureVector` through `BaselineMuleModel` on `transaction.ingested` / `mule.features.update` jobs, persisting `mule_features` and `mule_scores` and raising deduplicated daily IST alerts (`<kind>:<account_id>:<YYYY-MM-DD>`) that absorb into open cases or open new prioritized SLA cases (`P1`=2h .. `P4`=72h).
+- Case mutations (`:assign`, `:close`) enforce optimistic concurrency (`version` column check returning `409 conflict`) and terminal-state guards (`409 invalid_state_transition`), while recording append-only `case_events` and hash-chained `audit_log` rows atomically inside `tenant_tx`.
+- Closing a `MULE_SUSPECT` case as `CLOSED_CONFIRMED` inspects `prahari.str_reports` for a `READY`/`FILED_SIMULATED` draft and automatically enqueues a deduplicated `str.check_due` compliance job if none exists, keeping human compliance gates intact.
 
 ## Phase B9 — SOP hold engine
 - *(To be completed in B9)*

@@ -153,3 +153,38 @@ Interview notes:
 - `POST /internal/jobs/tick` validates `X-Tick-Timestamp` + `X-Tick-Signature` compatible with Supabase `pg_net` HMAC and backup GitHub Actions cron pings, while delayed-payment sweeps record `effective_at = deadline` and track lag.
 - Outbound bank webhooks enforce strict HTTPS/DNS/IP SSRF blocking and `X-Prahari-Webhook-Signature` signing.
 Next: B8
+
+## Phase B8 report — Mule monitoring, alerts, cases
+Plan followed: yes (implemented pure `domain/cases.py`, `ports/cases.py`, `PostgresCasesRepository`, `MuleMonitorService` & `CaseManagementService`, `/v1/alerts*` & `/v1/cases*` & `/v1/accounts/{id}/mule-profile`, wired `mule.features.update` outbox worker, added `T-E2E-03` kirana domain guard + unit/API/stub-DB tests and Postgres RLS/dedupe integration test awaiting Docker Desktop)
+Done:
+- Implemented `domain/cases.py` (`alert_dedupe_key`, `severity_to_priority`, `case_sla_due`, `classify_mule_alert_severity`, `ensure_case_open`, `validate_case_closure_status`).
+- Implemented `ports/cases.py` (`CasesRepository`, `CloseCaseCmd`, `UpsertMuleEvalCmd`, `CaseActor`) and `PostgresCasesRepository` (upsert on `(tenant_id, dedupe_key)`, case creation with `tenant_counters`, optimistic version checks on assign/close, atomic `case_events` + `outbox` + `audit_log`, scheduling `str.check_due` when closing `MULE_SUSPECT` as `CLOSED_CONFIRMED` without a `READY` STR).
+- Implemented `application/cases/service.py` (`MuleMonitorService`, `CaseManagementService`), Pydantic `extra="forbid"` schemas in `api/schemas/cases.py`, router `api/v1/cases.py`, and wired `_mule_features_update` in `workers/handlers/builtin.py` and `api/v1/internal_jobs.py`.
+Files created/changed: `backend/src/prahari/domain/cases.py`, `backend/src/prahari/ports/cases.py`, `backend/src/prahari/adapters/db/repositories/cases_repo.py`, `backend/src/prahari/application/cases/__init__.py`, `backend/src/prahari/application/cases/service.py`, `backend/src/prahari/api/schemas/cases.py`, `backend/src/prahari/api/v1/cases.py`, `backend/src/prahari/workers/handlers/builtin.py`, `backend/src/prahari/api/v1/internal_jobs.py`, `backend/src/prahari/main.py`, `backend/tests/factories/cases_fakes.py`, `backend/tests/unit/test_cases_domain.py`, `backend/tests/api/test_cases.py`, `backend/tests/integration/test_cases_db.py`, `docs/openapi.json`, `docs/interview-notes.md`, `docs/progress.md`
+Commands run and results: lint=ok (ruff format-check + ruff check passed on 139 files), mypy=ok (`mypy --strict src` 0 issues in 99 files), unit+property+api=88 passed (49 unit/property + 39 api), integration=0 run (19 deselected; awaiting Docker Desktop), sec=ok (bandit 0 issues, pip-audit 0 vulnerabilities), coverage domain=92.70% overall=85.33%
+Key tests added: `test_alert_dedupe_key_and_case_sla_invariants`, `test_legitimate_kirana_merchant_does_not_trip_mule_alert`, `test_mule_worker_to_deduped_alert_and_case_lifecycle`, `test_postgres_cases_repo_with_stub_engine`, `test_postgres_cases_dedupe_optimistic_lock_and_rls`
+Open issues / risks:
+- `test_cases_db.py` (`test_postgres_cases_dedupe_optimistic_lock_and_rls`) awaits Docker Desktop (`poe db-start; poe db-reset; poe test-int`).
+Interview notes:
+- Alerts deduplicate strictly per IST calendar day (`unique (tenant_id, dedupe_key)`) so bursty mule credits enrich the active alert and case instead of spamming analysts.
+- Case closure on confirmed mules automatically schedules a +7 day `str.check_due` compliance verification job unless a `READY`/`FILED_SIMULATED` STR report already exists.
+- Optimistic version checks (`WHERE version = :expected_version` -> `409 Conflict`) plus atomic `case_events` and hash-chained `audit_log` entries prevent concurrent analyst overwrites.
+Next: B9
+
+## Phase B8 report — Mule monitoring, alerts, cases
+Plan followed: yes (implemented pure `domain/cases.py` S8.8 dedupe/SLA/closure rules, `ports/cases.py`, `PostgresCasesRepository` with optimistic locking & STR check scheduling, `MuleMonitorService` + `CaseManagementService`, `mule.features.update` handler wiring across `/internal/jobs/tick` and `prahari worker`, REST endpoints under `/v1/alerts`, `/v1/cases`, `/v1/accounts/{id}/mule-profile`, unit/API/stub-DB tests, and Postgres RLS integration test awaiting Docker Desktop)
+Done:
+- Implemented `domain/cases.py` (`alert_dedupe_key` on IST date, `severity_to_priority`, `case_sla_due`, `classify_mule_alert_severity`, `ensure_case_open`, `validate_case_closure_status`) and `ports/cases.py`.
+- Implemented `adapters/db/repositories/cases_repo.py` (`PostgresCasesRepository` upserting `mule_features` + `mule_scores`, daily-IST deduplicated `alerts`, case absorption/creation with `tenant_counters`, optimistic `version` locking on `:assign` / `:close`, append-only `case_events`, `outbox`, `audit_log`, and `str.check_due` job scheduling for `CLOSED_CONFIRMED` `MULE_SUSPECT` cases lacking a `READY` STR).
+- Implemented `application/cases/service.py` (`MuleMonitorService`, `CaseManagementService`), `api/schemas/cases.py`, `api/v1/cases.py`, and wired `mule.features.update` in `workers/handlers/builtin.py`, `api/v1/internal_jobs.py`, and `cli/app.py`.
+- Added unit tests `tests/unit/test_cases_domain.py` (incl. `T-E2E-03` kirana false-positive domain guard), API/worker tests `tests/api/test_cases.py`, fake repo `tests/factories/cases_fakes.py`, and Postgres RLS integration test `tests/integration/test_cases_db.py`.
+Files created/changed: `backend/src/prahari/domain/cases.py`, `backend/src/prahari/ports/cases.py`, `backend/src/prahari/adapters/db/repositories/cases_repo.py`, `backend/src/prahari/application/cases/__init__.py`, `backend/src/prahari/application/cases/service.py`, `backend/src/prahari/api/schemas/cases.py`, `backend/src/prahari/api/v1/cases.py`, `backend/src/prahari/api/v1/internal_jobs.py`, `backend/src/prahari/workers/handlers/builtin.py`, `backend/src/prahari/cli/app.py`, `backend/src/prahari/main.py`, `backend/tests/factories/cases_fakes.py`, `backend/tests/unit/test_cases_domain.py`, `backend/tests/api/test_cases.py`, `backend/tests/integration/test_cases_db.py`, `docs/openapi.json`, `docs/interview-notes.md`, `docs/progress.md`
+Commands run and results: lint=ok (ruff format-check + ruff check passed on 139 files), mypy=ok (`mypy --strict src` 0 issues in 99 files), unit+property+api=88 passed (49 unit/property + 39 api), integration=0 run (19 deselected; awaiting Docker Desktop), sec=ok (bandit 0 issues, pip-audit 0 vulnerabilities), coverage domain=92.70% overall=85.33%
+Key tests added: `test_ist_alert_dedupe_key_crosses_ist_midnight`, `test_priority_sla_and_case_closure_guards`, `test_legitimate_kirana_merchant_does_not_trip_mule_alert`, `test_mule_worker_to_deduped_alert_and_case_lifecycle`, `test_postgres_cases_repo_with_stub_engine`, `test_cases_and_alerts_rls_roundtrip`
+Open issues / risks:
+- `test_cases_and_alerts_rls_roundtrip` (alongside B1–B7 integration tests) awaits Docker Desktop running (`poe db-start; poe db-reset; poe test-int`).
+Interview notes:
+- Daily IST alert deduplication (`<kind>:<account_id>:<IST date>`) prevents alert fatigue during rapid bursts while absorbing repeat alerts into existing open cases.
+- Optimistic locking (`WHERE version = :expected_version`) on case assignment/closure prevents lost updates across concurrent analysts and emits immutable `case_events` + hash-chained `audit_log`.
+- Closing a `MULE_SUSPECT` case as `CLOSED_CONFIRMED` enforces an STR check job (`str.check_due`) if no `READY` STR report exists, operationalising RBI's draft SOP compliance obligation.
+Next: B9

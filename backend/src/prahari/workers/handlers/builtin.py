@@ -10,7 +10,9 @@ from uuid import UUID
 import structlog
 
 from prahari.adapters.notify.webhook import WebhookDispatch, WebhookSender
+from prahari.application.cases.service import MuleMonitorService
 from prahari.core.clock import Clock
+from prahari.ports.cases import CasesRepository
 from prahari.ports.feature_store import FeatureStore
 from prahari.ports.workers import JobRecord
 
@@ -44,6 +46,7 @@ class WorkerDeps:
 
     clock: Clock
     feature_store: FeatureStore | None = None
+    cases_repo: CasesRepository | None = None
     webhook_sender: WebhookSender | None = None
     webhook_secrets: dict[UUID, tuple[str, str, bytes]] | None = None
 
@@ -65,11 +68,20 @@ def build_default_handlers(deps: WorkerDeps) -> dict[str, JobHandlerFn]:
     async def _mule_features_update(job: JobRecord) -> None:
         acct_raw = job.payload.get("account_id")
         if deps.feature_store is not None and job.tenant_id is not None and isinstance(acct_raw, str):
-            await deps.feature_store.compute_mule_features(
-                tenant_id=job.tenant_id,
-                account_id=UUID(acct_raw),
-                now=deps.clock.now(),
-            )
+            acct_uuid = UUID(acct_raw)
+            if deps.cases_repo is not None:
+                monitor = MuleMonitorService(
+                    feature_store=deps.feature_store,
+                    cases_repo=deps.cases_repo,
+                    clock=deps.clock,
+                )
+                await monitor.evaluate_account(tenant_id=job.tenant_id, account_id=acct_uuid)
+            else:
+                await deps.feature_store.compute_mule_features(
+                    tenant_id=job.tenant_id,
+                    account_id=acct_uuid,
+                    now=deps.clock.now(),
+                )
         await _log_only(job)
 
     async def _webhook_deliver(job: JobRecord) -> None:
