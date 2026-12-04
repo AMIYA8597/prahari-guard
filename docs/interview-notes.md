@@ -28,7 +28,9 @@
 - Batch transaction ingestion deduplicates idempotently on `(tenant_id, ext_txn_id)` with `ON CONFLICT DO NOTHING` semantics, enforcing declared limits (`max 500`) and writing corresponding audit trail rows cleanly inside `tenant_tx`.
 
 ## Phase B5 — Online feature store
-- *(To be completed in B5)*
+- `features_v1.lua` evaluates payer 1h/24h zset velocity, 168-hour UTC bucket 7d rollups, Welford log-amount baseline, payee edge whitelist cooling, local mule score, consortium cache, and mobile risk in one Redis round trip (`EVALSHA` with automatic `NOSCRIPT` reload), returning JSON `null` for any missing field in `FeatureSchemaFs1` (`fs-1`).
+- Welford running variance only updates on settled (`EXECUTED`) debits — never on scam attempts — so ongoing fraud bursts do not inflate `amount_z` denominators or poison the payer's baseline.
+- `InMemoryFeatureStore` and `PostgresFeatureStore` share pure FIFO dwell matching (`update_dwell`, capped at 200 lots / 72h, preserving exact integer paise) and exact UTC hour buckets, while `ResilientFeatureStore` bounds Redis latency via `FEATURE_STORE_TIMEOUT_MS` and degrades cleanly to Postgres or empty-snapshot policy fallback.
 
 ## Phase B6 — Real-time scoring, policy engine, payment interventions
 - *(To be completed in B6)*

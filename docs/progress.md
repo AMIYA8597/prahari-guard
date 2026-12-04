@@ -101,3 +101,20 @@ Interview notes:
 - Liquidity events lock target account rows (`SELECT ... FOR UPDATE`), update `current_balance_paise` in integer paise, and enqueue non-blocking `mule.features.update` outbox work.
 - Batch transaction ingestion deduplicates on `(tenant_id, ext_txn_id)` while recording an immutable audit entry in the same `tenant_tx`.
 Next: B5
+
+## Phase B5 report — Online feature store
+Plan followed: yes (implemented pure `domain/features/schema.py` `fs-1` + `streaming.py`, `docs/feature-schema.md` with freshness test, `ports/feature_store.py`, `adapters/features/lua/features_v1.lua`, `InMemoryFeatureStore`, `RedisFeatureStore`, `PostgresFeatureStore`, `ResilientFeatureStore`, `T-FEAT-01`..`05` unit/property tests, and live Postgres/Redis differential tests awaiting Docker Desktop)
+Done:
+- Implemented `domain/features/schema.py` (`FeatureSchemaFs1`, `FEATURE_SCHEMA_VERSION = "fs-1"`, `MuleFeatureVector`) and `domain/features/streaming.py` (`Welford`, `amount_z`, `compute_velocity_window`, `InflowQueue`, `update_dwell`, `weighted_median`).
+- Implemented `ports/feature_store.py` (`FeatureStore` Protocol + parameter objects) and `docs/feature-schema.md`.
+- Implemented `adapters/features/lua/features_v1.lua`, `memory.py`, `redis_store.py` (`EVALSHA`/`NOSCRIPT` + HyperLogLog), `postgres_store.py` (partition-pruned SQL + FIFO dwell inside `tenant_tx`), and `resilient.py` (`FEATURE_STORE_TIMEOUT_MS` budget + error counter + graceful degradation).
+Files created/changed: `backend/src/prahari/domain/features/__init__.py`, `backend/src/prahari/domain/features/schema.py`, `backend/src/prahari/domain/features/streaming.py`, `backend/src/prahari/ports/feature_store.py`, `backend/src/prahari/adapters/features/__init__.py`, `backend/src/prahari/adapters/features/lua/features_v1.lua`, `backend/src/prahari/adapters/features/memory.py`, `backend/src/prahari/adapters/features/redis_store.py`, `backend/src/prahari/adapters/features/postgres_store.py`, `backend/src/prahari/adapters/features/resilient.py`, `docs/feature-schema.md`, `backend/tests/unit/test_features_streaming.py`, `backend/tests/property/test_features_properties.py`, `backend/tests/integration/test_feature_stores_db_redis.py`, `docs/interview-notes.md`, `docs/progress.md`
+Commands run and results: lint=ok (ruff format-check + ruff check passed on 97 files), mypy=ok (`mypy --strict src` 0 issues in 69 files), unit+property+api=66 passed (34 unit/property + 32 api), integration=0 run (16 deselected — integration/redis awaiting Docker Desktop), sec=ok (bandit 0 issues, pip-audit 0 vulnerabilities), coverage domain=98.12% overall=87.70%
+Key tests added: `test_feature_schema_doc_is_fresh`, `test_t_feat_01_window_maths_at_boundaries`, `test_t_feat_02_welford_matches_two_pass_variance`, `test_t_feat_04_fifo_dwell_conserves_paise`, `test_t_feat_05_lua_script_contains_every_schema_field_and_null_handling`, `test_redis_store_noscript_reload_and_resilient_fallback`, `test_postgres_feature_store_with_stub_engine`, `test_t_feat_03_differential_memory_postgres_redis`
+Open issues / risks:
+- `test_feature_stores_db_redis.py` (`-m "integration or redis"`) requires Docker Desktop running (`docker compose up -d redis; poe db-start; poe db-reset`).
+Interview notes:
+- `features_v1.lua` evaluates velocity, 168-hour 7d rollups, Welford state, payee edge, mule cache, consortium cache, and mobile risk in one `EVALSHA` call returning full `fs-1` JSON with `null` defaults.
+- Welford log-amount baseline updates exclusively on `EXECUTED` debits so ongoing scam attempts cannot inflate z-score variance.
+- `InMemoryFeatureStore` and `PostgresFeatureStore` share exact bounded FIFO dwell matching and UTC hour-bucket rollups while `ResilientFeatureStore` bounds Redis stalls via timeout budgets.
+Next: B6
