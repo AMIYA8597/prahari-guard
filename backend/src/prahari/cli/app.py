@@ -12,6 +12,7 @@ from prahari.adapters.db import tables
 from prahari.adapters.db.engine import create_db_engine
 from prahari.adapters.db.repositories.auth_repo import PostgresAuthRepository
 from prahari.adapters.db.repositories.cases_repo import PostgresCasesRepository
+from prahari.adapters.db.repositories.consortium_repo import PostgresConsortiumRepository
 from prahari.adapters.db.repositories.holds_repo import PostgresHoldsRepository
 from prahari.adapters.db.repositories.ingest_repo import PostgresIngestRepository
 from prahari.adapters.db.repositories.trace_repo import PostgresTraceRepository
@@ -187,6 +188,7 @@ async def _run_worker_async(*, once: bool) -> None:
                 engine,
                 keyring=AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID),
             ),
+            consortium_repo=PostgresConsortiumRepository(engine),
             webhook_sender=WebhookSender(env=settings.ENV),
         )
     )

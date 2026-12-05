@@ -225,3 +225,21 @@ Interview notes:
 - Cross-bank tracing executes inside `network_tx` on a prefetched ledger snapshot in `asyncio.to_thread`, but persists recommendations partitioned strictly by holding-bank `tenant_id` (`404` across banks).
 - Accepting a trace recommendation never freezes funds directly; it creates a `PROPOSED` hold subject to the SOP maker/checker flow.
 Next: B11
+
+
+## Phase B11 report — Consortium hub
+Plan followed: yes
+Done:
+- Implemented `domain/consortium.py` (`DSU` union-find with path compression & union by size, `aggregate_identifier_risk` supporting `RELEASED_GENUINE` risk reduction `T-CON-03`, `compute_clusters` with majority stable cluster IDs and `FUND_FLOW` weight filtering, and `validate_lookup_batch_size` `<= 500` `T-CON-04`).
+- Implemented `ports/consortium.py`, `application/consortium/service.py`, `adapters/db/repositories/consortium_repo.py` (`PostgresConsortiumRepository` using `consortium_tx` for hub writes/reads and `prahari.consortium_lookup(:net_ids)` inside `tenant_tx` for bank batch lookup), `api/schemas/consortium.py`, `api/v1/consortium.py`, and wired `consortium.aggregate` worker handler (`workers/handlers/builtin.py`, `internal_jobs.py`, `cli/app.py`, `main.py`).
+- Added unit tests (`T-CON-01`, `T-CON-03`, `T-CON-04`), Hypothesis NetworkX differential property tests (`T-CON-02`), full API + RBAC + worker + stub-Postgres tests (`tests/api/test_consortium.py`), and RLS `T-DB-08` integration test (`tests/integration/test_consortium_db.py`).
+Files created/changed: `domain/consortium.py`, `ports/consortium.py`, `application/consortium/`, `adapters/db/repositories/consortium_repo.py`, `adapters/db/uow.py`, `api/schemas/consortium.py`, `api/v1/consortium.py`, `workers/handlers/builtin.py`, `api/v1/internal_jobs.py`, `cli/app.py`, `main.py`, `tests/factories/consortium_fakes.py`, `tests/unit/test_consortium_domain.py`, `tests/property/test_consortium_properties.py`, `tests/api/test_consortium.py`, `tests/integration/test_consortium_db.py`, `docs/openapi.json`, `docs/interview-notes.md`, `docs/progress.md`.
+Commands run and results: lint=ok (ruff 177 files clean), mypy=ok (122 files clean), sec=ok (bandit+pip-audit), unit/property/api=110 passed (22 Docker integration/redis deselected), coverage domain=92.91% overall=86.75%, openapi=exported.
+Key tests added: `test_normalisation_and_consortium_hasher_equivalences_t_con_01`, `test_released_genuine_lowers_identifier_risk_t_con_03`, `test_compute_clusters_thresholds_risk_and_stable_ids`, `test_lookup_batch_cap_t_con_04`, `test_dsu_components_equal_networkx_t_con_02`, `test_consortium_signal_lookup_release_and_hub_clusters_e2e_api`, `test_postgres_consortium_repo_with_stub_engine`, `test_consortium_rls_and_security_definer_lookup_t_db_08`.
+Open issues / risks:
+- `test_consortium_db.py` (`T-DB-08`) awaits Docker Desktop running (`poe db-start; poe db-reset; poe test-int`).
+Interview notes:
+- Banks never push raw PII to the consortium hub: identifiers are normalised per S9.1 and keyed HMAC-SHA256 hashed (`net_id`), defending Indian 10-digit mobiles from dictionary reversal.
+- `RELEASED_GENUINE` signals reduce accumulated identifier risk so false-positive holds released after customer verification clear across the network instead of permanently blocking legitimate merchants.
+- Hub tables enforce RLS restricted to `consortium`/`network`/`platform` scope; banks access risk only through `SECURITY DEFINER` `prahari.consortium_lookup` capped at 500 hashes with empty `search_path`.
+Next: B12

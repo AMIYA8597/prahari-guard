@@ -44,9 +44,12 @@ async def network_tx(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
 
 
 @asynccontextmanager
-async def consortium_tx(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
-    """Open a transaction in consortium hub scope."""
-    async with _scoped_tx(engine, scope="consortium") as conn:
+async def consortium_tx(
+    engine: AsyncEngine,
+    tenant_id: UUID | None = None,
+) -> AsyncIterator[AsyncConnection]:
+    """Open a transaction in consortium hub scope (optionally bound to acting tenant)."""
+    async with _scoped_tx(engine, scope="consortium", tenant_id=tenant_id) as conn:
         yield conn
 
 

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 from prahari.adapters.db.engine import create_db_engine
 from prahari.adapters.db.repositories.cases_repo import PostgresCasesRepository
+from prahari.adapters.db.repositories.consortium_repo import PostgresConsortiumRepository
 from prahari.adapters.db.repositories.holds_repo import PostgresHoldsRepository
 from prahari.adapters.db.repositories.trace_repo import PostgresTraceRepository
 from prahari.adapters.db.repositories.workers_repo import PostgresJobQueueRepository
@@ -18,6 +19,7 @@ from prahari.api.security import get_clock
 from prahari.api.v1.deps_b6 import get_feature_store
 from prahari.core.crypto import AesGcmKeyring, constant_time_eq
 from prahari.core.errors import UnauthenticatedError
+from prahari.ports.consortium import ConsortiumRepository
 from prahari.ports.holds import HoldsRepository
 from prahari.ports.trace import TraceRepository
 from prahari.ports.workers import JobQueueRepository
@@ -111,6 +113,9 @@ def get_worker_runtime(request: Request) -> WorkerRuntime:
             engine=worker_engine,
             keyring=AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID),
         )
+    consortium_repo: ConsortiumRepository | None = getattr(request.app.state, "consortium_repo", None)
+    if consortium_repo is None and worker_engine is not None:
+        consortium_repo = PostgresConsortiumRepository(worker_engine)
     sender = WebhookSender(env=settings.ENV)
     handlers = build_default_handlers(
         WorkerDeps(
@@ -119,6 +124,7 @@ def get_worker_runtime(request: Request) -> WorkerRuntime:
             cases_repo=cases_repo,
             holds_repo=holds_repo,
             trace_repo=trace_repo,
+            consortium_repo=consortium_repo,
             webhook_sender=sender,
         )
     )

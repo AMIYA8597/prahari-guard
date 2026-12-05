@@ -1,0 +1,1 @@
+"""Consortium hub application package."""

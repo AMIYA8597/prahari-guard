@@ -58,7 +58,9 @@
 - Bounded graph neighbourhood queries (`GET /v1/graph/accounts/{id}/neighbourhood?hops=2`) expose internal edges and hashed/anonymized external bank nodes (`ext:<bank>:<bidx_prefix>`) with node/edge truncation guards while keeping PII ciphertexts encrypted.
 
 ## Phase B11 — Consortium hub
-- *(To be completed in B11)*
+- Banks submit only keyed 64-char hex HMAC-SHA256 `net_id` hashes (`POST /v1/consortium/signals` gated by `consortium:share`; raw PII like mobile numbers/VPAs are rejected at schema validation `422`) computed across normalised Indian identifier equivalents (`+91 98765-43210`, `09876543210`, `919876543210` → same `net_id`, `T-CON-01`).
+- `aggregate_identifier_risk` computes deterministic decimal risk scores `[0.0000, 1.0000]` across multi-bank signal history where `RELEASED_GENUINE` strictly reduces score and downgrades risk (`CONFIRMED_MULE` → `SUSPECT` → `CLEARED`, `T-CON-03`) so genuine accounts are never permanently blacklisted.
+- `consortium.aggregate` workers execute S9.12 union-find (`DSU` with iterative path compression + union by size, differential-tested against NetworkX `T-CON-02`) inside `consortium_tx` while individual banks query up to 500 hashes strictly through the `SECURITY DEFINER` `prahari.consortium_lookup` function (`T-CON-04`, `T-DB-08`), never reading hub tables directly.
 
 ## Phase B12 — Investigator backend, STR/NCRP exports, audit verification
 - *(To be completed in B12)*

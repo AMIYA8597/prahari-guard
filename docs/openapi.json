@@ -869,6 +869,368 @@
         "title": "CloseCaseRequest",
         "type": "object"
       },
+      "ClusterDetailOut": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster_id": {
+            "format": "uuid",
+            "title": "Cluster Id",
+            "type": "string"
+          },
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "confirmed_count": {
+            "title": "Confirmed Count",
+            "type": "integer"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/ConsortiumIdentifierOut"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/ClusterRiskLevel"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cluster_id",
+          "size",
+          "confirmed_count",
+          "risk_level",
+          "computed_at",
+          "members"
+        ],
+        "title": "ClusterDetailOut",
+        "type": "object"
+      },
+      "ClusterRiskLevel": {
+        "enum": [
+          "WATCH",
+          "SUSPECT",
+          "CONFIRMED_MULE"
+        ],
+        "title": "ClusterRiskLevel",
+        "type": "string"
+      },
+      "ClusterSummaryOut": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster_id": {
+            "format": "uuid",
+            "title": "Cluster Id",
+            "type": "string"
+          },
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "confirmed_count": {
+            "title": "Confirmed Count",
+            "type": "integer"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/ClusterRiskLevel"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cluster_id",
+          "size",
+          "confirmed_count",
+          "risk_level",
+          "computed_at"
+        ],
+        "title": "ClusterSummaryOut",
+        "type": "object"
+      },
+      "ClustersListOut": {
+        "additionalProperties": false,
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ClusterSummaryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "title": "ClustersListOut",
+        "type": "object"
+      },
+      "ConsortiumIdentifierOut": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cluster Id"
+          },
+          "first_reported_at": {
+            "format": "date-time",
+            "title": "First Reported At",
+            "type": "string"
+          },
+          "id_type": {
+            "$ref": "#/components/schemas/IdentifierType"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "last_signal_at": {
+            "format": "date-time",
+            "title": "Last Signal At",
+            "type": "string"
+          },
+          "net_id": {
+            "title": "Net Id",
+            "type": "string"
+          },
+          "reporting_banks": {
+            "title": "Reporting Banks",
+            "type": "integer"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/ConsortiumRiskLevel"
+          },
+          "score": {
+            "title": "Score",
+            "type": "string"
+          }
+        },
+        "required": [
+          "net_id",
+          "key_id",
+          "id_type",
+          "risk_level",
+          "score",
+          "reporting_banks",
+          "first_reported_at",
+          "last_signal_at"
+        ],
+        "title": "ConsortiumIdentifierOut",
+        "type": "object"
+      },
+      "ConsortiumLinkIn": {
+        "additionalProperties": false,
+        "properties": {
+          "link_type": {
+            "$ref": "#/components/schemas/ConsortiumLinkType"
+          },
+          "net_id_a": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Net Id A",
+            "type": "string"
+          },
+          "net_id_b": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Net Id B",
+            "type": "string"
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "1.0",
+            "title": "Weight"
+          }
+        },
+        "required": [
+          "net_id_a",
+          "net_id_b",
+          "link_type"
+        ],
+        "title": "ConsortiumLinkIn",
+        "type": "object"
+      },
+      "ConsortiumLinkType": {
+        "enum": [
+          "SAME_ACCOUNT",
+          "SHARED_DEVICE",
+          "FUND_FLOW"
+        ],
+        "title": "ConsortiumLinkType",
+        "type": "string"
+      },
+      "ConsortiumLookupItemOut": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cluster Id"
+          },
+          "mobile_risk_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mobile Risk Level"
+          },
+          "net_id": {
+            "title": "Net Id",
+            "type": "string"
+          },
+          "reporting_banks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reporting Banks"
+          },
+          "revoked": {
+            "title": "Revoked",
+            "type": "boolean"
+          },
+          "risk_level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConsortiumRiskLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          }
+        },
+        "required": [
+          "net_id",
+          "revoked"
+        ],
+        "title": "ConsortiumLookupItemOut",
+        "type": "object"
+      },
+      "ConsortiumLookupOut": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConsortiumLookupItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ConsortiumLookupOut",
+        "type": "object"
+      },
+      "ConsortiumLookupRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "net_ids": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 64,
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Net Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "net_ids"
+        ],
+        "title": "ConsortiumLookupRequest",
+        "type": "object"
+      },
+      "ConsortiumRiskLevel": {
+        "enum": [
+          "WATCH",
+          "SUSPECT",
+          "CONFIRMED_MULE",
+          "CLEARED"
+        ],
+        "title": "ConsortiumRiskLevel",
+        "type": "string"
+      },
+      "ConsortiumSignal": {
+        "enum": [
+          "MULE_SUSPECT",
+          "MULE_CONFIRMED",
+          "RELEASED_GENUINE",
+          "FRAUD_VICTIM_PAYEE"
+        ],
+        "title": "ConsortiumSignal",
+        "type": "string"
+      },
       "CounterpartyKind": {
         "enum": [
           "VPA",
@@ -1990,6 +2352,16 @@
           "AUTO_RELEASED"
         ],
         "title": "HoldState",
+        "type": "string"
+      },
+      "IdentifierType": {
+        "enum": [
+          "MOBILE",
+          "VPA",
+          "ACCOUNT",
+          "DEVICE"
+        ],
+        "title": "IdentifierType",
         "type": "string"
       },
       "IngestTransactionRequest": {
@@ -3912,6 +4284,98 @@
           }
         },
         "title": "ScoreSessionSignals",
+        "type": "object"
+      },
+      "ShareSignalOut": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "identifier": {
+            "$ref": "#/components/schemas/ConsortiumIdentifierOut"
+          },
+          "signal_id": {
+            "format": "uuid",
+            "title": "Signal Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal_id",
+          "identifier",
+          "created_at"
+        ],
+        "title": "ShareSignalOut",
+        "type": "object"
+      },
+      "ShareSignalRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence_ref": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Ref"
+          },
+          "id_type": {
+            "$ref": "#/components/schemas/IdentifierType"
+          },
+          "key_id": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Key Id",
+            "type": "string"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/ConsortiumLinkIn"
+            },
+            "maxItems": 50,
+            "title": "Links",
+            "type": "array"
+          },
+          "net_id": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Net Id",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "signal": {
+            "$ref": "#/components/schemas/ConsortiumSignal"
+          }
+        },
+        "required": [
+          "key_id",
+          "net_id",
+          "id_type",
+          "signal"
+        ],
+        "title": "ShareSignalRequest",
         "type": "object"
       },
       "SopBreachKind": {
@@ -6166,6 +6630,208 @@
         "summary": "File Complaint",
         "tags": [
           "trace"
+        ]
+      }
+    },
+    "/v1/consortium/clusters": {
+      "get": {
+        "operationId": "list_clusters_v1_consortium_clusters_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "risk_level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ClusterRiskLevel"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Risk Level"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClustersListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Clusters",
+        "tags": [
+          "consortium"
+        ]
+      }
+    },
+    "/v1/consortium/clusters/{cluster_id}": {
+      "get": {
+        "operationId": "get_cluster_v1_consortium_clusters__cluster_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cluster_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Cluster Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Cluster",
+        "tags": [
+          "consortium"
+        ]
+      }
+    },
+    "/v1/consortium/lookup": {
+      "post": {
+        "operationId": "lookup_batch_v1_consortium_lookup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsortiumLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsortiumLookupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Lookup Batch",
+        "tags": [
+          "consortium"
+        ]
+      }
+    },
+    "/v1/consortium/signals": {
+      "post": {
+        "operationId": "share_signal_v1_consortium_signals_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareSignalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareSignalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Share Signal",
+        "tags": [
+          "consortium"
         ]
       }
     },
