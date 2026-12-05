@@ -129,7 +129,7 @@ def _eval_digital_arrest_payer() -> tuple[str, list[str], list[str]]:
         "txn.hour_ist": 9,
         "txn.channel": "MOBILE_APP",
         "customer.age_years": 74,
-        "customer.is_pwd": False,
+        "customer.is_pwd": False,  # nosec B105 - Person with Disability boolean flag, not a secret
         "customer.kill_switch_on": False,
         "customer.has_effective_trusted_contact": True,
         "payer.score": payer_risk.score,
@@ -326,7 +326,7 @@ def _run_mule_ring_sync() -> ScenarioOutcome:
         "txn.hour_ist": 14,
         "txn.channel": "MOBILE_APP",
         "customer.age_years": 35,
-        "customer.is_pwd": False,
+        "customer.is_pwd": False,  # nosec B105 - Person with Disability boolean flag, not a secret
         "customer.kill_switch_on": False,
         "customer.has_effective_trusted_contact": False,
         "payer.score": payer_risk.score,

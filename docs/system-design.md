@@ -211,3 +211,193 @@ Layer 2 agent (machine client with `investigator:read_evidence`, `investigator:w
 | Security | App-level AES keys in env | KMS/HSM, envelope encryption, mTLS service mesh, SIEM integration, ISO 27001-style controls |
 | Availability | Single region, sleep-tolerant | Multi-AZ active-active in Indian regions (data localisation), tenant pinning, chaos testing |
 | Latency | p95 < 100 ms server-side | p99 < 50 ms with co-located feature store and model, async persistence via durable log |
+
+## Architecture & Flow Diagrams
+
+### 1. High-Level Component Architecture
+
+```mermaid
+flowchart LR
+    BankOrch["Bank Payment Orchestrator / PSP"] -->|"HTTPS + HMAC-SHA256 / JWT"| API["FastAPI Modular Monolith"]
+    AnalystUI["Analyst / Hub / Investigator Clients"] -->|"Supabase Auth JWT + RBAC"| API
+    API --> FastPath["Scoring & Policy Service (p95 < 100ms budget)"]
+    API --> SlowPath["Cases, SOP Holds, Trace & Consortium Services"]
+    API --> InvBoundary["Investigator Boundary (Evidence-Grounded Drafts)"]
+    FastPath --> FeatPort["ResilientFeatureStore"]
+    FeatPort --> Redis[("Redis + Lua")]
+    FeatPort -.->|"Timeout / Fallback"| PG[("Supabase Postgres + RLS")]
+    SlowPath --> PG
+    InvBoundary --> PG
+    PG -->|"Outbox + FOR UPDATE SKIP LOCKED"| Worker["Async Worker & Deadline Sweepers"]
+    Worker -->|"SSRF-Guarded HMAC Webhooks"| BankOrch
+```
+
+### 2. Container & Deployment Architecture
+
+```mermaid
+flowchart TB
+    subgraph Cloud["Hosted Free-Tier Deployment"]
+        API["Render / HF Spaces Container (non-root Docker, Uvicorn + In-Process Worker)"]
+        Supa[("Supabase Postgres (Mumbai, Supavisor Pooler, RLS + pg_cron/pg_net)")]
+        Upstash[("Upstash Redis (TLS Feature Store + Rate Limit)")]
+        GHA["GitHub Actions Ticker / CI (.github/workflows/)"]
+    end
+    API -->|"prahari_api role"| Supa
+    API --> Upstash
+    GHA -->|"Signed /internal/jobs/tick"| API
+    Supa -->|"pg_net ping_api_tick()"| API
+```
+
+### 3. Transaction Scoring Sequence (`F1`)
+
+```mermaid
+sequenceDiagram
+    participant P as Bank Orchestrator
+    participant A as Auth + Idempotency Middleware
+    participant F as ResilientFeatureStore
+    participant M as Baseline/ONNX Models + Policy DSL
+    participant D as Postgres (tenant_tx)
+    P->>A: POST /v1/payments/score (HMAC + Idempotency-Key)
+    A->>F: Fetch Welford, velocity & payee consortium risk (25ms budget)
+    alt Redis timeout or unavailable
+        F-->>A: Postgres fallback / degraded=true
+    end
+    A->>M: Score payer & payee + evaluate YAML Policy DSL
+    M-->>D: Persist payment_decisions + feature_snapshot + audit_log + outbox
+    D-->>P: 200 Decision (ALLOW | WARN | DELAY | TRUSTED_CONFIRM | HOLD_FOR_REVIEW | DECLINE)
+```
+
+### 4. Complaint-to-Case Workflow (`F6`)
+
+```mermaid
+flowchart LR
+    Comp["POST /v1/complaints"] -->|"Atomic complaint + trace + outbox"| Outbox["complaint.received"]
+    Outbox -->|"Worker: trace.run"| Trace["Cross-Bank Golden-Hour Tracer (network_tx)"]
+    Trace -->|"Tenant-partitioned rows"| Recs["trace_recommendations (per receiving bank)"]
+    Recs -->|"POST :accept (traces:act)"| PropHold["PROPOSED SOP Hold (capped by live balance)"]
+    Cases["Alert / Case Lifecycle"] --> Inv["Investigator Bundle & Human-Approved Drafts"]
+    PropHold --> Cases
+```
+
+### 5. Hold Lifecycle State Machine (`S8.2`)
+
+```mermaid
+stateDiagram-v2
+    [*] --> PROPOSED: Propose AMOUNT or ACCOUNT Hold
+    PROPOSED --> ACTIVE_AWAITING_EXPLANATION: Approve (AMOUNT)
+    PROPOSED --> PENDING_SECOND_APPROVAL: 1st Approve (ACCOUNT)
+    PROPOSED --> REJECTED_PROPOSAL: Reject
+    PENDING_SECOND_APPROVAL --> ACTIVE_AWAITING_EXPLANATION: 2nd Distinct Compliance Approve
+    PENDING_SECOND_APPROVAL --> REJECTED_PROPOSAL: Reject
+    ACTIVE_AWAITING_EXPLANATION --> UNDER_REVIEW: Explanation Recorded OR Day-20 Sweeper
+    UNDER_REVIEW --> CONTINUED_REPORTED: CONTINUE_AND_REPORT
+    UNDER_REVIEW --> RELEASED: REMOVE
+    UNDER_REVIEW --> LEA_DIRECTED: COMPLY_LEA
+    CONTINUED_REPORTED --> AUTO_RELEASED: Day-31 / Day-60 Cap Sweeper
+    CONTINUED_REPORTED --> RELEASED: Manual / LEA Release
+    LEA_DIRECTED --> RELEASED: LEA Release Instruction
+```
+
+### 6. Golden-Hour Money-Trail Sequence (`S9.11`)
+
+```mermaid
+sequenceDiagram
+    participant C as Bank A Complaint API
+    participant W as Worker (trace.run)
+    participant N as Postgres (network_tx)
+    participant T as Receiving Banks (PRBB, PRBC)
+    C->>N: Insert complaint + QUEUED trace + outbox
+    W->>N: Load seed credits & chronological debits (72h window, max 6 hops)
+    W->>W: Priority-queue taint propagation (HAIRCUT | FIFO | LIFO)
+    W->>N: Persist trace summary + tenant-scoped trace_recommendations (>= ₹1,000)
+    T->>N: GET /v1/traces/{id}/recommendations (tenant_tx -> sees only own rows)
+```
+
+### 7. Background Job Processing (`S9.14`)
+
+```mermaid
+flowchart LR
+    Tick["POST /internal/jobs/tick or Worker Loop"] --> Reclaim["Reclaim Expired Leases"]
+    Reclaim --> Relay["Relay Unpublished Outbox -> jobs"]
+    Relay --> Sweep["Run Due Sweepers (payment delays, hold deadlines, STR checks)"]
+    Sweep --> Claim["SELECT ... FOR UPDATE SKIP LOCKED (batch)"]
+    Claim --> Exec["Execute Idempotent Handler"]
+    Exec -->|"Success"| Done["Mark SUCCEEDED"]
+    Exec -->|"Transient Error"| Retry["Backoff Retry / Mark DEAD past max_attempts"]
+```
+
+### 8. Authentication & Authorisation Flow
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant Auth as api/security.py
+    participant DB as Security Definer RPC / AuthRepo
+    C->>Auth: Bearer JWT (User) OR X-Prahari-Key + HMAC Signature (Machine)
+    alt JWT User
+        Auth->>Auth: Verify JWKS RS256/ES256 or HS256 (iss, aud, exp, nbf)
+        Auth->>DB: user_role_lookup(user_id) -> memberships (never user_metadata)
+    else API Client
+        Auth->>Auth: Check +-300s skew, constant-time HMAC(secret), record nonce
+        Auth->>DB: Verify API key hash + tenant & scopes
+    end
+    Auth->>Auth: Enforce Permission matrix -> 401 / 403 / proceed inside tenant_tx
+```
+
+### 9. Multi-Bank Data Isolation & Consortium Boundary
+
+```mermaid
+flowchart TB
+    BankA["Bank A (PRBA)"] -->|"tenant_tx(app.tenant_id=PRBA)"| RLS["FORCE ROW LEVEL SECURITY"]
+    BankB["Bank B (PRBB)"] -->|"tenant_tx(app.tenant_id=PRBB)"| RLS
+    RLS -->|"Cross-tenant query"| FourOhFour["0 rows -> HTTP 404 NotFound"]
+    BankA -->|"POST /v1/consortium/signals (net_id only)"| Hub["Consortium Hub (consortium_tx)"]
+    BankB -->|"POST /v1/consortium/lookup (<=500 hashes)"| Definer["SECURITY DEFINER consortium_lookup()"]
+    Definer --> Hub
+```
+
+### 10. Database Entity Relationship Overview
+
+```mermaid
+erDiagram
+    TENANTS ||--o{ CUSTOMERS : owns
+    TENANTS ||--o{ ACCOUNTS : owns
+    CUSTOMERS ||--o{ ACCOUNTS : holds
+    ACCOUNTS ||--o{ TRANSACTIONS : records
+    TRANSACTIONS ||--o| PAYMENT_DECISIONS : evaluated_by
+    TENANTS ||--o{ ALERTS : raises
+    ALERTS }o--o| CASES : grouped_into
+    CASES ||--o{ HOLDS : tracks
+    HOLDS ||--o{ HOLD_EVENTS : appends
+    HOLDS ||--o{ NOTICES : generates
+    COMPLAINTS ||--|| TRACES : triggers
+    TRACES ||--o{ TRACE_RECOMMENDATIONS : emits
+    CASES ||--o{ AI_DRAFTS : drafts
+    CASES ||--o{ STR_REPORTS : files
+```
+
+### 11. Transactional Outbox Flow (`S9.15`)
+
+```mermaid
+sequenceDiagram
+    participant Svc as Application Service
+    participant DB as Postgres Transaction
+    participant Relay as Outbox Relay Worker
+    participant Handler as Domain Job Handler
+    Svc->>DB: BEGIN (tenant_tx)
+    Svc->>DB: Write domain row + audit_log + INSERT outbox(published_at=NULL)
+    Svc->>DB: COMMIT (atomic durability)
+    Relay->>DB: Claim unpublished outbox rows -> INSERT jobs -> SET published_at=now()
+    Handler->>DB: Claim job via FOR UPDATE SKIP LOCKED -> Execute idempotently
+```
+
+### 12. Failure & Recovery Flow
+
+```mermaid
+flowchart TD
+    Fail["Dependency Failure / Worker Crash / Late Cron"] --> Branch{"Which Sub-system?"}
+    Branch -->|"Redis Timeout (>25ms)"| Deg["Postgres Critical Read -> Degraded Policy Mode (ALLOW < ₹10k / HOLD >= ₹10k)"]
+    Branch -->|"Worker Crash"| Lease["Lease Expires -> Reclaimed on Next Tick -> Idempotent Re-run"]
+    Branch -->|"Late Sweeper / Sleep"| SLA["Stamp effective_at = deadline -> Log sop_breaches lag"]
+    Branch -->|"Model Error / Timeout"| ModFB["Fall back to Champion / Baseline YAML -> Never 5xx scoring"]
+```
