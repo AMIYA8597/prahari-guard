@@ -15,6 +15,7 @@ from prahari.adapters.db.repositories.cases_repo import PostgresCasesRepository
 from prahari.adapters.db.repositories.consortium_repo import PostgresConsortiumRepository
 from prahari.adapters.db.repositories.holds_repo import PostgresHoldsRepository
 from prahari.adapters.db.repositories.ingest_repo import PostgresIngestRepository
+from prahari.adapters.db.repositories.investigator_repo import PostgresInvestigatorRepository
 from prahari.adapters.db.repositories.trace_repo import PostgresTraceRepository
 from prahari.adapters.db.repositories.workers_repo import PostgresJobQueueRepository
 from prahari.adapters.db.uow import platform_tx
@@ -224,3 +225,40 @@ def worker_tick() -> None:
 def worker_run() -> None:
     """Start the continuous background worker polling loop."""
     asyncio.run(_run_worker_async(once=False))
+
+
+async def _verify_audit_async(*, tenant_code: str | None) -> tuple[bool, int, int | None, str | None]:
+    settings = get_settings()
+    engine = create_db_engine(settings)
+    try:
+        tenant_id: UUID | None = None
+        if tenant_code is not None:
+            async with platform_tx(engine) as conn:
+                row = (
+                    await conn.execute(
+                        select(tables.tenants.c.id).where(tables.tenants.c.code == tenant_code.upper())
+                    )
+                ).first()
+                if row is None:
+                    msg = f"Unknown tenant code: {tenant_code}"
+                    raise typer.BadParameter(msg)
+                tenant_id = row.id
+        res = await PostgresInvestigatorRepository(engine).verify_audit(tenant_id=tenant_id)
+        return res.ok, res.checked_count, res.broken_at_seq, res.reason
+    finally:
+        await engine.dispose()
+
+
+@app.command("verify-audit")
+def verify_audit(
+    tenant: str | None = typer.Option(
+        None, "--tenant", help="Tenant code (e.g. PRBA); omit to verify platform chain"
+    ),
+) -> None:
+    """Verify the tamper-evident SHA-256 hash chain for a tenant or platform audit log."""
+    ok, checked_count, broken_at, reason = asyncio.run(_verify_audit_async(tenant_code=tenant))
+    if ok:
+        typer.echo(f"audit_ok=true checked={checked_count}")
+        return
+    typer.echo(f"audit_ok=false checked={checked_count} broken_at_seq={broken_at} reason={reason}", err=True)
+    raise typer.Exit(code=1)

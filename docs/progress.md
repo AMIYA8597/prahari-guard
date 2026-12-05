@@ -243,3 +243,21 @@ Interview notes:
 - `RELEASED_GENUINE` signals reduce accumulated identifier risk so false-positive holds released after customer verification clear across the network instead of permanently blocking legitimate merchants.
 - Hub tables enforce RLS restricted to `consortium`/`network`/`platform` scope; banks access risk only through `SECURITY DEFINER` `prahari.consortium_lookup` capped at 500 hashes with empty `search_path`.
 Next: B12
+
+
+## Phase B12 report — Investigator backend, STR/NCRP exports, audit verification
+Plan followed: yes
+Done:
+- Implemented `domain/investigator.py` (`build_evidence_id`, `validate_evidence_id`, `validate_draft_claims`, `validate_draft_transition`, `validate_str_approval`, `validate_ncrp_hold_state`, `build_str_payload`, `build_ncrp_payload`), `ports/investigator.py`, `application/investigator/service.py`, `adapters/db/repositories/investigator_repo.py`, `api/schemas/investigator.py`, and `api/v1/investigator.py`.
+- Wired `/v1/investigator/*`, `/v1/reports/str/*`, `/v1/reports/ncrp/*`, `/v1/audit`, and `/v1/audit:verify` into `main.py`, plus added `prahari verify-audit [--tenant]` CLI command in `cli/app.py`.
+- Added unit tests (`T-INV-02`, `T-INV-04`, payload formatting), API/RBAC/tamper + stub-Postgres tests (`T-INV-01..04`, `T-AUD-01`), and Postgres integration test (`test_investigator_db.py`).
+Files created/changed: `domain/investigator.py`, `ports/investigator.py`, `application/investigator/`, `adapters/db/repositories/investigator_repo.py`, `api/schemas/investigator.py`, `api/v1/investigator.py`, `cli/app.py`, `main.py`, `tests/factories/investigator_fakes.py`, `tests/unit/test_investigator_domain.py`, `tests/api/test_investigator.py`, `tests/integration/test_investigator_db.py`, `docs/openapi.json`, `docs/interview-notes.md`, `docs/progress.md`.
+Commands run and results: lint=ok (ruff 188 files clean), mypy=ok (129 files clean), sec=ok (bandit+pip-audit), unit/property/api=115 passed (23 Docker integration/redis deselected), coverage domain=93.24% overall=86.17%, openapi=exported.
+Key tests added: `test_evidence_id_building_and_draft_claim_validation_t_inv_02`, `test_draft_and_str_and_ncrp_state_guards_t_inv_04`, `test_synthetic_str_and_ncrp_payload_disclaimers`, `test_investigator_bundle_drafts_str_ncrp_and_audit_t_inv_01_to_04_and_t_aud_01`, `test_postgres_investigator_repo_with_stub_engine`, `test_investigator_audit_chain_tamper_detection_t_aud_01`.
+Open issues / risks:
+- `test_investigator_db.py` (`T-AUD-01` DB tamper test) awaits Docker Desktop running (`poe db-start; poe db-reset; poe test-int`).
+Interview notes:
+- Grounded AI drafting rejects unverified evidence citations at write time (`422 unknown_evidence`) against live case bundle records, and enforces human-only approval (`investigator:review_draft`).
+- STR creation/approval enforces distinct-user maker-checker (`approved_by != created_by`) and generates structured synthetic JSON exports with clear non-statutory disclaimers per FR-11.
+- Per-tenant hash-chained `audit_log` verification (`verify_audit` & `prahari verify-audit`) detects any inserted gap, hash mismatch, or row mutation at exact `seq`.
+Next: B13

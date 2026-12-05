@@ -63,7 +63,9 @@
 - `consortium.aggregate` workers execute S9.12 union-find (`DSU` with iterative path compression + union by size, differential-tested against NetworkX `T-CON-02`) inside `consortium_tx` while individual banks query up to 500 hashes strictly through the `SECURITY DEFINER` `prahari.consortium_lookup` function (`T-CON-04`, `T-DB-08`), never reading hub tables directly.
 
 ## Phase B12 — Investigator backend, STR/NCRP exports, audit verification
-- *(To be completed in B12)*
+- Case evidence bundles (`GET /v1/investigator/cases/{id}/evidence-bundle`) synthesize canonical `EV:<KIND>:<id>` items (`ALERT`, `DECISION`, `MULEFEAT`, `MULESCORE`, `TXN`, `HOLD`, `HOLDEVT`, `NOTE`, `SOPRULE`) directly from tenant-scoped rows (`T-INV-01`), and `create_draft` validates every claim's citations against that live set, failing unknown or uncited claims with `422 unknown_evidence` (`T-INV-02`).
+- Least-privilege separation isolates Layer 2 LLM agents (`investigator:read_evidence`, `investigator:write_draft` only -> `403` on draft review and holds, `T-INV-03`), while STR approval (`POST /v1/reports/str/{id}:approve`) enforces distinct-user maker-checker (`approved_by != created_by`, `T-INV-04`) and structured synthetic FIU-IND/NCRP exports carry explicit non-official disclaimers.
+- Hash-chain audit verification (`POST /v1/audit:verify` and CLI `prahari verify-audit`) walks ordered `(seq, prev_hash, sha256(prev_hash + canonical_json(body)))` rows per tenant/platform inside `tenant_tx`/`platform_tx` and pinpoints tampering at exact `seq` (`T-AUD-01`).
 
 ## Phase B13 — Demo scenarios, replay CLI, load test, Docker, deploy
 - *(To be completed in B13)*
