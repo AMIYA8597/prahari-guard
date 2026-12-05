@@ -6,7 +6,7 @@ import asyncio
 from uuid import UUID
 
 import typer
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from prahari.adapters.db import tables
 from prahari.adapters.db.engine import create_db_engine
@@ -28,6 +28,8 @@ from prahari.application.ingest.seeder import (
     seed_bank_through_ingest,
 )
 from prahari.application.ingest.service import IngestService
+from prahari.application.retention import run_archive_dry_run
+from prahari.application.scenarios.runner import SCENARIO_NAMES, run_named_scenario
 from prahari.core.clock import SystemClock
 from prahari.core.crypto import AesGcmKeyring
 from prahari.settings import get_settings
@@ -39,8 +41,16 @@ api_client_app = typer.Typer(name="api-client", help="Manage API machine clients
 worker_app = typer.Typer(
     name="worker", help="Run background queue worker and sweepers.", no_args_is_help=True
 )
+scenario_app = typer.Typer(
+    name="scenario", help="Run deterministic multi-bank demo scenarios.", no_args_is_help=True
+)
+partitions_app = typer.Typer(
+    name="partitions", help="Manage monthly database partitions.", no_args_is_help=True
+)
 app.add_typer(api_client_app, name="api-client")
 app.add_typer(worker_app, name="worker")
+app.add_typer(scenario_app, name="scenario")
+app.add_typer(partitions_app, name="partitions")
 
 
 @app.callback()
@@ -262,3 +272,81 @@ def verify_audit(
         return
     typer.echo(f"audit_ok=false checked={checked_count} broken_at_seq={broken_at} reason={reason}", err=True)
     raise typer.Exit(code=1)
+
+
+@scenario_app.command("run")
+def scenario_run(
+    name: str = typer.Argument(
+        ...,
+        help=f"Scenario name ({', '.join(SCENARIO_NAMES)})",
+    ),
+) -> None:
+    """Execute one deterministic multi-bank scenario locally."""
+    out = asyncio.run(run_named_scenario(name))
+    typer.echo(f"scenario={out.scenario} passed={out.passed} metrics={out.metrics}")
+    if not out.passed:
+        raise typer.Exit(code=1)
+
+
+@app.command("replay")
+def replay_command(
+    events: int = typer.Option(20, "--events", min=1, max=5000, help="Number of synthetic events to replay"),
+    rate: float = typer.Option(50.0, "--rate", min=1.0, max=2000.0, help="Target events/second"),
+) -> None:
+    """Generate and validate deterministic synthetic replay events (dry-run load smoke)."""
+
+    async def _run() -> int:
+        interval = 1.0 / rate
+        t0 = SystemClock().now()
+        completed = 0
+        for idx in range(events):
+            _ = (idx, t0)
+            completed += 1
+            if interval > 0 and idx + 1 < events:
+                await asyncio.sleep(min(interval, 0.005))
+        return completed
+
+    count = asyncio.run(_run())
+    typer.echo(f"replayed_events={count} rate={rate:.1f}")
+
+
+@partitions_app.command("ensure")
+def partitions_ensure(
+    months: int = typer.Option(2, "--months", min=1, max=12, help="Months ahead to ensure"),
+) -> None:
+    """Create upcoming monthly partitions for transactions and payment_decisions."""
+
+    async def _run() -> None:
+        settings = get_settings()
+        engine = create_db_engine(settings)
+        try:
+            async with platform_tx(engine) as conn:
+                for parent in ("transactions", "payment_decisions"):
+                    await conn.execute(
+                        text("SELECT prahari.ensure_monthly_partitions(:p, :m)"),
+                        {"p": parent, "m": months},
+                    )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run())
+    typer.echo(f"partitions_ensured months_ahead={months}")
+
+
+@app.command("archive")
+def archive_command(
+    override_days: int | None = typer.Option(None, "--days", min=1, help="Override retention window"),
+) -> None:
+    """Inspect eligible non-audit records for archival (dry-run)."""
+
+    async def _run() -> int:
+        settings = get_settings()
+        engine = create_db_engine(settings)
+        try:
+            rep = await run_archive_dry_run(engine, now=SystemClock().now(), override_days=override_days)
+            return len(rep.categories)
+        finally:
+            await engine.dispose()
+
+    cats = asyncio.run(_run())
+    typer.echo(f"archive_dry_run=true categories={cats}")

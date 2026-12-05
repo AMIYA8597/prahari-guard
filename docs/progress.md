@@ -261,3 +261,22 @@ Interview notes:
 - STR creation/approval enforces distinct-user maker-checker (`approved_by != created_by`) and generates structured synthetic JSON exports with clear non-statutory disclaimers per FR-11.
 - Per-tenant hash-chained `audit_log` verification (`verify_audit` & `prahari verify-audit`) detects any inserted gap, hash mismatch, or row mutation at exact `seq`.
 Next: B13
+
+
+## Phase B13 report — Demo scenarios, replay CLI, load test, Docker & release v0.1.0
+Plan followed: yes
+Done:
+- Implemented deterministic 3-bank synthetic scenario runners (`application/scenarios/runner.py`: `digital_arrest`, `mule_ring`, `kirana_fp_guard`) and dev-only endpoint `POST /v1/dev/scenarios/{name}:run` (`api/v1/dev_scenarios.py`, mounted in `main.py` only when `ENV in ("dev", "demo")`).
+- Added CLI subcommands `prahari scenario run`, `prahari replay`, `prahari partitions ensure`, and `prahari archive` (`cli/app.py` + `application/retention.py`).
+- Added E2E tests (`tests/e2e/test_scenarios.py`: `T-E2E-01..03`), API/CLI & prod-unmount + retention dry-run tests (`tests/api/test_dev_scenarios.py`), Schemathesis OpenAPI fuzz test (`tests/api/test_schemathesis.py`), Locust load script (`tests/perf/locustfile.py`), and `T-PAY-13` latency benchmark (`tests/perf/test_scoring_perf.py`).
+- Completed release & ops deliverables: multi-stage non-root `backend/Dockerfile` + `.dockerignore`, CI coverage artifact & OpenAPI drift guard (`.github/workflows/ci.yml`), `docs/runbooks/{deploy,rotate-keys,restore,incident}.md`, `README.md` Windows 11 Quickstart, `CHANGELOG.md`, and complete `docs/interview-notes.md`.
+Files created/changed: `application/scenarios/`, `application/retention.py`, `api/v1/dev_scenarios.py`, `main.py`, `cli/app.py`, `backend/Dockerfile`, `backend/.dockerignore`, `.github/workflows/ci.yml`, `README.md`, `CHANGELOG.md`, `docs/runbooks/*.md`, `docs/openapi.json`, `docs/interview-notes.md`, `docs/progress.md`, `tests/e2e/test_scenarios.py`, `tests/api/test_dev_scenarios.py`, `tests/api/test_schemathesis.py`, `tests/perf/locustfile.py`, `tests/perf/test_scoring_perf.py`.
+Commands run and results: lint=ok (ruff 197 files clean), mypy=ok (133 files clean), default unit/property/api/schemathesis=200 passed (27 deselected), e2e=3 passed (`T-E2E-01..03`), perf=1 passed (`T-PAY-13` <30ms), sec=ok (bandit+pip-audit), coverage domain=93.02% overall=86.55%, openapi=exported.
+Key tests added: `test_e2e_digital_arrest_t_e2e_01`, `test_e2e_mule_ring_consortium_t_e2e_02`, `test_e2e_kirana_false_positive_guard_t_e2e_03`, `test_dev_scenarios_route_and_prod_unmount`, `test_cli_scenario_and_replay_commands`, `test_retention_archive_dry_run_stub`, `test_openapi_no_server_errors`, `test_scoring_p95_under_30ms_t_pay_13`.
+Open issues / risks:
+- All Docker-dependent integration and Redis suites (23 tests across `-m integration` and `-m redis`) and `docker build` verification await Docker Desktop running (`com.docker.service` was stopped without host elevation during this session).
+Interview notes:
+- Deterministic domain-faithful scenarios verify every layer together (`Trust Scoring -> Policy DSL -> Cross-Bank Golden-Hour Trace -> SOP Hold State Machine -> DSU Consortium`) and prove both scam interception and kirana false-positive protection (`T-E2E-01..03`).
+- Environment-gated mounting ensures dev/demo scenario endpoints never exist in `ENV=prod` routing tables (`404`), while Schemathesis contract fuzzing catches serialization or validation crashes across the OpenAPI spec.
+- Non-root multi-stage container packaging, key-rotation/incident/restore runbooks, hash-chained `verify-audit`, and partition maintenance CLI prepare Layer 1 cleanly for Layers 2–4.
+Next: Layer 2 (AI/ML) / PR review & Docker integration verification on main

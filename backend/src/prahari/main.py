@@ -29,6 +29,7 @@ from prahari.api.v1.admin_risk_feeds import router as admin_risk_feeds_router
 from prahari.api.v1.cases import router as cases_router
 from prahari.api.v1.consortium import router as consortium_router
 from prahari.api.v1.customers import router as customers_router
+from prahari.api.v1.dev_scenarios import router as dev_scenarios_router
 from prahari.api.v1.health import router as health_router
 from prahari.api.v1.holds import router as holds_router
 from prahari.api.v1.ingest import router as ingest_router
@@ -126,5 +127,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(consortium_router)
     app.include_router(investigator_router)
     app.include_router(internal_jobs_router)
+    if cfg.ENV in ("dev", "demo"):
+        app.include_router(dev_scenarios_router)
     _configure_otel(app, cfg)
     return app

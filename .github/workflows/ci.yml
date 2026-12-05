@@ -36,8 +36,30 @@ jobs:
       - name: Security scan (bandit + pip-audit)
         run: uv run poe sec
 
-      - name: Unit and property tests
-        run: uv run poe test
+      - name: Unit and property tests with coverage gates
+        run: uv run poe cov
+
+      - name: Verify exported OpenAPI schema has no unreviewed drift
+        run: |
+          uv run poe openapi
+          git diff --exit-code ../docs/openapi.json
+
+      - name: Upload coverage report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: backend/coverage.xml
+          if-no-files-found: ignore
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build backend container image
+        run: docker build -t prahari-backend:ci backend
 
   integration:
     runs-on: ubuntu-latest

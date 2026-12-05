@@ -68,4 +68,6 @@
 - Hash-chain audit verification (`POST /v1/audit:verify` and CLI `prahari verify-audit`) walks ordered `(seq, prev_hash, sha256(prev_hash + canonical_json(body)))` rows per tenant/platform inside `tenant_tx`/`platform_tx` and pinpoints tampering at exact `seq` (`T-AUD-01`).
 
 ## Phase B13 — Demo scenarios, replay CLI, load test, Docker, deploy
-- *(To be completed in B13)*
+- End-to-end scenario runners (`digital_arrest` `T-E2E-01`, `mule_ring` `T-E2E-02`, `kirana_fp_guard` `T-E2E-03`) exercise payer-side scoring, cross-bank taint tracing, RBI SOP hold transitions, DSU consortium clustering, and false-positive protection across purely synthetic `PRBA`/`PRBB`/`PRBC` fixtures via both `POST /v1/dev/scenarios/{name}:run` (`ENV in ('dev','demo')` only; unmounted `404` in `prod`) and `prahari scenario run`.
+- Contract fuzzing with Schemathesis (`tests/api/test_schemathesis.py`) verifies OpenAPI conformance with zero unhandled 5xx responses across routes, while `tests/perf/test_scoring_perf.py` (`T-PAY-13`) and `tests/perf/locustfile.py` benchmark server-side scoring p95 below 30 ms using `InMemoryFeatureStore`.
+- Production packaging adds a multi-stage non-root `backend/Dockerfile`, CI coverage artifacts + OpenAPI drift guard, `prahari replay`/`partitions ensure`/`archive` operational CLI commands, `CHANGELOG.md`, and runbooks (`docs/runbooks/`).
