@@ -26,6 +26,110 @@
         "title": "AcceptRecommendationOut",
         "type": "object"
       },
+      "AccountDirectoryOut": {
+        "additionalProperties": false,
+        "properties": {
+          "account_type": {
+            "title": "Account Type",
+            "type": "string"
+          },
+          "balance_paise": {
+            "title": "Balance Paise",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "ifsc": {
+            "title": "Ifsc",
+            "type": "string"
+          },
+          "mule_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mule Model"
+          },
+          "mule_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mule Score"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "top_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Top Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "ifsc",
+          "account_type",
+          "status",
+          "opened_at",
+          "balance_paise",
+          "top_reasons"
+        ],
+        "title": "AccountDirectoryOut",
+        "type": "object"
+      },
+      "AccountListOut": {
+        "additionalProperties": false,
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccountDirectoryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "title": "AccountListOut",
+        "type": "object"
+      },
       "AccountNeighbourhoodOut": {
         "additionalProperties": false,
         "properties": {
@@ -162,6 +266,23 @@
           "vpa_normalised"
         ],
         "title": "AddVpaResponse",
+        "type": "object"
+      },
+      "AiDraftListOut": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AiDraftOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AiDraftListOut",
         "type": "object"
       },
       "AiDraftOut": {
@@ -792,6 +913,21 @@
           "summary"
         ],
         "title": "BatchTransactionResponse",
+        "type": "object"
+      },
+      "Body_upload_case_evidence_v1_cases__case_id__evidence_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_case_evidence_v1_cases__case_id__evidence_post",
         "type": "object"
       },
       "CaseDetailOut": {
@@ -1536,6 +1672,61 @@
         "title": "CreateApiClientResponse",
         "type": "object"
       },
+      "CreateCaseRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "alert_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Id"
+          },
+          "initial_note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Note"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CaseKind",
+            "default": "MULE_SUSPECT"
+          },
+          "priority": {
+            "default": 3,
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "Priority",
+            "type": "integer"
+          },
+          "subject_account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject Account Id"
+          }
+        },
+        "title": "CreateCaseRequest",
+        "type": "object"
+      },
       "CreateComplaintOut": {
         "additionalProperties": false,
         "properties": {
@@ -1663,6 +1854,8 @@
           "artifact_sha256": {
             "anyOf": [
               {
+                "maxLength": 64,
+                "minLength": 64,
                 "type": "string"
               },
               {
@@ -1674,6 +1867,7 @@
           "artifact_uri": {
             "anyOf": [
               {
+                "maxLength": 256,
                 "type": "string"
               },
               {
@@ -1684,6 +1878,8 @@
           },
           "feature_schema_version": {
             "default": "fs-1",
+            "maxLength": 32,
+            "minLength": 2,
             "title": "Feature Schema Version",
             "type": "string"
           },
@@ -1823,6 +2019,55 @@
           "text"
         ],
         "title": "CustomerWarningMessage",
+        "type": "object"
+      },
+      "DashboardSummaryOut": {
+        "additionalProperties": false,
+        "properties": {
+          "active_traces": {
+            "title": "Active Traces",
+            "type": "integer"
+          },
+          "approved_holds": {
+            "title": "Approved Holds",
+            "type": "integer"
+          },
+          "mode": {
+            "default": "simulated",
+            "title": "Mode",
+            "type": "string"
+          },
+          "open_alerts": {
+            "title": "Open Alerts",
+            "type": "integer"
+          },
+          "open_cases": {
+            "title": "Open Cases",
+            "type": "integer"
+          },
+          "proposed_holds": {
+            "title": "Proposed Holds",
+            "type": "integer"
+          },
+          "quarantined_evidence": {
+            "title": "Quarantined Evidence",
+            "type": "integer"
+          },
+          "review_decisions": {
+            "title": "Review Decisions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open_alerts",
+          "open_cases",
+          "proposed_holds",
+          "approved_holds",
+          "review_decisions",
+          "active_traces",
+          "quarantined_evidence"
+        ],
+        "title": "DashboardSummaryOut",
         "type": "object"
       },
       "DecideHoldRequest": {
@@ -2039,6 +2284,104 @@
         "title": "EvidenceBundleOut",
         "type": "object"
       },
+      "EvidenceFileOut": {
+        "additionalProperties": false,
+        "description": "Sanitized evidence metadata response (never reveals internal filesystem path).",
+        "properties": {
+          "case_id": {
+            "format": "uuid",
+            "title": "Case Id",
+            "type": "string"
+          },
+          "detected_mime_type": {
+            "title": "Detected Mime Type",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "quarantine_status": {
+            "title": "Quarantine Status",
+            "type": "string"
+          },
+          "rejection_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejection Reason"
+          },
+          "scan_engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Engine"
+          },
+          "scan_verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Verdict"
+          },
+          "scanned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanned At"
+          },
+          "sha256_hex": {
+            "title": "Sha256 Hex",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "uploaded_at": {
+            "format": "date-time",
+            "title": "Uploaded At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "case_id",
+          "filename",
+          "detected_mime_type",
+          "size_bytes",
+          "sha256_hex",
+          "quarantine_status",
+          "uploaded_at"
+        ],
+        "title": "EvidenceFileOut",
+        "type": "object"
+      },
       "EvidenceItemOut": {
         "additionalProperties": false,
         "properties": {
@@ -2069,6 +2412,50 @@
         "title": "EvidenceItemOut",
         "type": "object"
       },
+      "EvidenceListOut": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceFileOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "EvidenceListOut",
+        "type": "object"
+      },
+      "EvidenceScanVerdictRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "approved"
+        ],
+        "title": "EvidenceScanVerdictRequest",
+        "type": "object"
+      },
       "ExplanationChannel": {
         "enum": [
           "BRANCH",
@@ -2096,6 +2483,34 @@
           "late"
         ],
         "title": "ExplanationResponseOut",
+        "type": "object"
+      },
+      "GenerateDraftRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/DraftKind",
+            "default": "CASE_NARRATIVE"
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language",
+            "default": "en"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          }
+        },
+        "title": "GenerateDraftRequest",
         "type": "object"
       },
       "GraphEdgeOut": {
@@ -3166,6 +3581,17 @@
       "MeResponse": {
         "additionalProperties": false,
         "properties": {
+          "aal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aal"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -3547,6 +3973,23 @@
           "new_device_before_burst"
         ],
         "title": "MuleProfileOut",
+        "type": "object"
+      },
+      "NcrpReportListOut": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NcrpReportOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "NcrpReportListOut",
         "type": "object"
       },
       "NcrpReportOut": {
@@ -5090,6 +5533,23 @@
         "title": "SopMisOut",
         "type": "object"
       },
+      "StrReportListOut": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StrReportOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "StrReportListOut",
+        "type": "object"
+      },
       "StrReportOut": {
         "additionalProperties": false,
         "properties": {
@@ -5175,6 +5635,88 @@
         "title": "TenantKind",
         "type": "string"
       },
+      "TenantMembershipOut": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "tenant_code": {
+            "title": "Tenant Code",
+            "type": "string"
+          },
+          "tenant_id": {
+            "format": "uuid",
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "tenant_kind": {
+            "$ref": "#/components/schemas/TenantKind"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "tenant_code",
+          "tenant_kind",
+          "roles",
+          "display_name"
+        ],
+        "title": "TenantMembershipOut",
+        "type": "object"
+      },
+      "TenantSummaryOut": {
+        "additionalProperties": false,
+        "properties": {
+          "bank_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Code"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "demo_mode": {
+            "title": "Demo Mode",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TenantKind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "kind",
+          "demo_mode"
+        ],
+        "title": "TenantSummaryOut",
+        "type": "object"
+      },
       "TickSummaryResponse": {
         "additionalProperties": false,
         "properties": {
@@ -5217,6 +5759,23 @@
           "jobs_dead"
         ],
         "title": "TickSummaryResponse",
+        "type": "object"
+      },
+      "TraceListOut": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TraceOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TraceListOut",
         "type": "object"
       },
       "TraceOut": {
@@ -5980,6 +6539,67 @@
         ]
       }
     },
+    "/v1/accounts": {
+      "get": {
+        "operationId": "list_accounts_v1_accounts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Accounts",
+        "tags": [
+          "cases"
+        ]
+      }
+    },
     "/v1/accounts/{account_id}/mule-profile": {
       "get": {
         "operationId": "get_mule_profile_v1_accounts__account_id__mule_profile_get",
@@ -6234,6 +6854,59 @@
         "summary": "Revoke Api Client",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/admin/evidence/{file_id}:scan-result": {
+      "post": {
+        "operationId": "submit_evidence_scan_result_v1_admin_evidence__file_id__scan_result_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "File Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceScanVerdictRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceFileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Evidence Scan Result",
+        "tags": [
+          "evidence"
         ]
       }
     },
@@ -6776,6 +7449,80 @@
         ]
       }
     },
+    "/v1/admin/tenants": {
+      "get": {
+        "description": "List synthetic tenant registry (all tenants for platform admin; own tenant for bank admin).",
+        "operationId": "list_admin_tenants_v1_admin_tenants_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TenantSummaryOut"
+                  },
+                  "title": "Response List Admin Tenants V1 Admin Tenants Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Admin Tenants",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/admin/users/{user_id}:revoke-sessions": {
+      "post": {
+        "description": "Revoke all active JWT sessions for a member of the principal's tenant (404 cross-tenant).",
+        "operationId": "revoke_user_sessions_v1_admin_users__user_id__revoke_sessions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Revoke User Sessions V1 Admin Users  User Id  Revoke Sessions Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke User Sessions",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/alerts": {
       "get": {
         "operationId": "list_alerts_v1_alerts_get",
@@ -6848,6 +7595,49 @@
           }
         },
         "summary": "List Alerts",
+        "tags": [
+          "cases"
+        ]
+      }
+    },
+    "/v1/alerts/{alert_id}": {
+      "get": {
+        "operationId": "get_alert_v1_alerts__alert_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "alert_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Alert Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Alert",
         "tags": [
           "cases"
         ]
@@ -7006,6 +7796,32 @@
         ]
       }
     },
+    "/v1/auth/logout": {
+      "post": {
+        "description": "Revoke the caller's current JWT until its expiry timestamp.",
+        "operationId": "logout_current_session_v1_auth_logout_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Logout Current Session V1 Auth Logout Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Logout Current Session",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/cases": {
       "get": {
         "operationId": "list_cases_v1_cases_get",
@@ -7081,6 +7897,45 @@
         "tags": [
           "cases"
         ]
+      },
+      "post": {
+        "operationId": "create_case_v1_cases_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Case",
+        "tags": [
+          "cases"
+        ]
       }
     },
     "/v1/cases/{case_id}": {
@@ -7123,6 +7978,100 @@
         "summary": "Get Case",
         "tags": [
           "cases"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/evidence": {
+      "get": {
+        "operationId": "list_case_evidence_v1_cases__case_id__evidence_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Case Evidence",
+        "tags": [
+          "evidence"
+        ]
+      },
+      "post": {
+        "operationId": "upload_case_evidence_v1_cases__case_id__evidence_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_case_evidence_v1_cases__case_id__evidence_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceFileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Case Evidence",
+        "tags": [
+          "evidence"
         ]
       }
     },
@@ -7828,6 +8777,68 @@
         ]
       }
     },
+    "/v1/dashboard/summary": {
+      "get": {
+        "operationId": "get_dashboard_summary_v1_dashboard_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Dashboard Summary",
+        "tags": [
+          "cases"
+        ]
+      }
+    },
+    "/v1/evidence/{file_id}/download": {
+      "get": {
+        "operationId": "download_case_evidence_v1_evidence__file_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "File Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Case Evidence",
+        "tags": [
+          "evidence"
+        ]
+      }
+    },
     "/v1/graph/accounts/{account_id}/neighbourhood": {
       "get": {
         "operationId": "get_account_neighbourhood_v1_graph_accounts__account_id__neighbourhood_get",
@@ -8425,6 +9436,47 @@
       }
     },
     "/v1/investigator/cases/{case_id}/drafts": {
+      "get": {
+        "operationId": "list_drafts_v1_investigator_cases__case_id__drafts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiDraftListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Drafts",
+        "tags": [
+          "investigator"
+        ]
+      },
       "post": {
         "operationId": "create_draft_v1_investigator_cases__case_id__drafts_post",
         "parameters": [
@@ -8472,6 +9524,66 @@
           }
         },
         "summary": "Create Draft",
+        "tags": [
+          "investigator"
+        ]
+      }
+    },
+    "/v1/investigator/cases/{case_id}/drafts:generate": {
+      "post": {
+        "operationId": "generate_draft_v1_investigator_cases__case_id__drafts_generate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/GenerateDraftRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate Draft",
         "tags": [
           "investigator"
         ]
@@ -8698,6 +9810,32 @@
           }
         },
         "summary": "Get Me",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/me/tenants": {
+      "get": {
+        "description": "List tenants and assigned roles accessible to the authenticated principal.",
+        "operationId": "get_my_tenants_v1_me_tenants_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TenantMembershipOut"
+                  },
+                  "title": "Response Get My Tenants V1 Me Tenants Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get My Tenants",
         "tags": [
           "auth"
         ]
@@ -9083,6 +10221,51 @@
         ]
       }
     },
+    "/v1/reports/ncrp": {
+      "get": {
+        "operationId": "list_ncrp_reports_v1_reports_ncrp_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NcrpReportListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Ncrp Reports",
+        "tags": [
+          "investigator"
+        ]
+      }
+    },
     "/v1/reports/ncrp/{hold_id}": {
       "post": {
         "operationId": "create_ncrp_report_v1_reports_ncrp__hold_id__post",
@@ -9303,6 +10486,49 @@
       }
     },
     "/v1/reports/str": {
+      "get": {
+        "operationId": "list_str_reports_v1_reports_str_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrReportListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Str Reports",
+        "tags": [
+          "investigator"
+        ]
+      },
       "post": {
         "operationId": "create_str_report_v1_reports_str_post",
         "requestBody": {
@@ -9520,6 +10746,67 @@
           }
         },
         "summary": "Reject Recommendation",
+        "tags": [
+          "trace"
+        ]
+      }
+    },
+    "/v1/traces": {
+      "get": {
+        "operationId": "list_traces_v1_traces_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TraceStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Traces",
         "tags": [
           "trace"
         ]

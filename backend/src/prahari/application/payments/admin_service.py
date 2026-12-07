@@ -9,7 +9,7 @@ from uuid import UUID
 
 from prahari.application.payments.scoring_service import resolve_payee_bidx_for_whitelist
 from prahari.core.clock import Clock
-from prahari.core.crypto import AesGcmKeyring, BlindIndexer
+from prahari.core.crypto import AesGcmKeyring, BlindIndexer, KeyProvider
 from prahari.core.errors import ConflictError, ForbiddenError, InvalidStateTransitionError, NotFoundError
 from prahari.core.ids import new_id
 from prahari.domain.enums import (
@@ -53,10 +53,18 @@ class ModelRegistrationInput:
 class CustomerControlsService:
     """Customer kill switch, 24h-cooled trusted contact, and payee whitelisting."""
 
-    def __init__(self, *, repo: PaymentsRepository, settings: Settings, clock: Clock) -> None:
+    def __init__(
+        self,
+        *,
+        repo: PaymentsRepository,
+        settings: Settings,
+        clock: Clock,
+        key_provider: KeyProvider | None = None,
+    ) -> None:
         self.repo = repo
         self.settings = settings
         self.clock = clock
+        self._key_provider = key_provider
 
     async def set_kill_switch(
         self,
@@ -98,8 +106,16 @@ class CustomerControlsService:
             raise NotFoundError(msg)
         now = self.clock.now()
         eff = now + _COOLING_PERIOD
-        keyring = AesGcmKeyring(self.settings.pii_keys, self.settings.PII_ACTIVE_KID)
-        blind = BlindIndexer(self.settings.blind_index_key_bytes)
+        keyring = (
+            self._key_provider.get_pii_keyring()
+            if self._key_provider is not None
+            else AesGcmKeyring(self.settings.pii_keys, self.settings.PII_ACTIVE_KID)
+        )
+        blind = BlindIndexer(
+            self._key_provider.get_blind_index_key()
+            if self._key_provider is not None
+            else self.settings.blind_index_key_bytes
+        )
         aad = str(actor.tenant_id).encode("utf-8")
 
         tc_id = await self.repo.upsert_trusted_contact(
@@ -143,7 +159,11 @@ class CustomerControlsService:
         payer_account_ref: str,
         payee_identifier: str,
     ) -> tuple[datetime, datetime]:
-        blind = BlindIndexer(self.settings.blind_index_key_bytes)
+        blind = BlindIndexer(
+            self._key_provider.get_blind_index_key()
+            if self._key_provider is not None
+            else self.settings.blind_index_key_bytes
+        )
         now = self.clock.now()
         payer_ctx = await self.repo.load_payer_context(
             tenant_id=actor.tenant_id,
@@ -302,10 +322,16 @@ class PolicyAdminService:
         if pol is None:
             msg = f"Policy {version!r} not found"
             raise NotFoundError(msg)
-        if pol.status is not PolicyStatus.RETIRED and pol.approved_by is None:
+        if pol.approved_by is None:
             msg = "Policy requires maker-checker approval before activation"
             raise InvalidStateTransitionError(msg)
-        if activator_id == pol.created_by and pol.approved_by is None:
+        if pol.approved_by == pol.created_by:
+            msg = "Maker-checker violation: policy approver cannot be its creator"
+            raise ForbiddenError(msg)
+        if pol.status is PolicyStatus.DRAFT:
+            msg = "Policy must pass simulation and approval before activation"
+            raise InvalidStateTransitionError(msg)
+        if activator_id == pol.created_by and pol.approved_by is None:  # pragma: no cover
             msg = "Maker-checker violation"
             raise ForbiddenError(msg)
         updated = PolicyRecord(
@@ -316,7 +342,7 @@ class PolicyAdminService:
             status=PolicyStatus.ACTIVE,
             simulation=pol.simulation,
             created_by=pol.created_by,
-            approved_by=pol.approved_by or activator_id,
+            approved_by=pol.approved_by,
             created_at=pol.created_at,
             activated_at=self.clock.now(),
         )
@@ -372,4 +398,19 @@ class ModelRegistryService:
         )
 
     async def promote_model(self, *, model_id: UUID) -> ModelRecord:
+        existing = await self.repo.get_model(model_id)
+        if existing is None:
+            msg = f"Model {model_id} not found"
+            raise NotFoundError(msg)
+        if existing.status == ModelStatus.CHAMPION.value:
+            msg = f"Model {existing.version!r} is already CHAMPION"
+            raise InvalidStateTransitionError(msg)
+        if existing.status not in {ModelStatus.REGISTERED.value, ModelStatus.SHADOW.value}:
+            msg = f"Cannot promote model from status {existing.status!r} to CHAMPION"
+            raise InvalidStateTransitionError(msg)
+        if existing.format != ModelFormat.BUILTIN.value and (
+            not existing.artifact_sha256 or not existing.artifact_sha256.strip()
+        ):
+            msg = "External model artifact_sha256 is required before CHAMPION promotion"
+            raise InvalidStateTransitionError(msg)
         return await self.repo.promote_model(model_id=model_id, promoted_at=self.clock.now())

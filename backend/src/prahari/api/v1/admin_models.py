@@ -11,9 +11,11 @@ from prahari.api.idempotency import run_idempotent
 from prahari.api.schemas.payments import CreateModelRequest, ModelOut
 from prahari.api.security import require
 from prahari.api.v1.deps_b6 import get_model_registry_service
+from prahari.application.authz import authorize
 from prahari.application.payments.admin_service import ModelRegistrationInput
-from prahari.domain.authz import Permission, Principal
+from prahari.domain.authz import AuthzContext, AuthzResource, Permission, Principal
 from prahari.ports.payments import ModelRecord
+from prahari.settings import Settings
 
 router = APIRouter(prefix="/v1/admin/models", tags=["admin-models"])
 
@@ -50,6 +52,17 @@ async def register_model(
     payload: CreateModelRequest,
     principal: Annotated[Principal, Depends(require(Permission.ADMIN_MODELS))],
 ) -> Response:
+    settings: Settings = request.app.state.settings
+    authorize(
+        actor=principal,
+        action="model.register",
+        resource=AuthzResource(kind="MODEL"),
+        context=AuthzContext(
+            env=settings.ENV,
+            require_privileged_mfa=settings.require_privileged_mfa,
+            request_id=getattr(request.state, "request_id", None),
+        ),
+    )
     svc = get_model_registry_service(request)
 
     async def _exec() -> dict[str, Any]:
@@ -83,6 +96,17 @@ async def promote_model(
     model_id: UUID,
     principal: Annotated[Principal, Depends(require(Permission.ADMIN_MODELS))],
 ) -> Response:
+    settings: Settings = request.app.state.settings
+    authorize(
+        actor=principal,
+        action="model.promote",
+        resource=AuthzResource(kind="MODEL", resource_id=str(model_id)),
+        context=AuthzContext(
+            env=settings.ENV,
+            require_privileged_mfa=settings.require_privileged_mfa,
+            request_id=getattr(request.state, "request_id", None),
+        ),
+    )
     svc = get_model_registry_service(request)
 
     async def _exec() -> dict[str, Any]:

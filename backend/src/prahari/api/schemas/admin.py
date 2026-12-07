@@ -22,6 +22,7 @@ class MeResponse(BaseModel):
     roles: list[Role]
     permissions: list[str]
     display_name: str
+    aal: str | None = None
 
 
 class CreateApiClientRequest(BaseModel):
@@ -78,3 +79,24 @@ class MembershipResponse(BaseModel):
     role: Role
     display_name: str
     active: bool
+
+
+class TenantMembershipOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_id: UUID
+    tenant_code: str
+    tenant_kind: TenantKind
+    roles: list[Role]
+    display_name: str
+
+
+class TenantSummaryOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    code: str
+    name: str
+    kind: TenantKind
+    bank_code: str | None = None
+    demo_mode: bool

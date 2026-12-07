@@ -21,7 +21,7 @@ from prahari.api.schemas.ingest import (
     UpsertCustomerRequest,
     UpsertCustomerResponse,
 )
-from prahari.api.security import get_clock, get_db_engine, require
+from prahari.api.security import get_clock, get_db_engine, get_key_provider, require
 from prahari.application.ingest.service import IngestService
 from prahari.domain.authz import Permission, Principal
 from prahari.ports.ingest import IngestRepository
@@ -36,7 +36,12 @@ def get_ingest_service(request: Request) -> IngestService:
         repo = PostgresIngestRepository(get_db_engine(request))
         request.app.state.ingest_repo = repo
     settings: Settings = request.app.state.settings
-    return IngestService(repo=repo, settings=settings, clock=get_clock(request))
+    return IngestService(
+        repo=repo,
+        settings=settings,
+        clock=get_clock(request),
+        key_provider=get_key_provider(request),
+    )
 
 
 @router.put("/customers/{external_ref}", response_model=UpsertCustomerResponse)

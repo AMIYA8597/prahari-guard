@@ -141,6 +141,15 @@ class InvestigatorRepository(Protocol):
         """Validate draft claims against live bundle evidence IDs and persist DRAFT row."""
         ...
 
+    async def list_drafts(
+        self,
+        *,
+        tenant_id: UUID,
+        case_id: UUID,
+    ) -> list[AiDraftRecord] | None:
+        """List AI drafts for `case_id` in `tenant_id`, or None if case does not exist."""
+        ...
+
     async def review_draft(
         self,
         *,
@@ -183,6 +192,15 @@ class InvestigatorRepository(Protocol):
         """Fetch STR report in `tenant_id`, or None if missing."""
         ...
 
+    async def list_str_reports(
+        self,
+        *,
+        tenant_id: UUID,
+        limit: int,
+    ) -> list[StrReportRecord]:
+        """List STR draft/ready reports inside `tenant_id` ordered by created_at DESC."""
+        ...
+
     async def create_ncrp_report(
         self,
         *,
@@ -201,6 +219,15 @@ class InvestigatorRepository(Protocol):
         report_id: UUID,
     ) -> NcrpReportRecord | None:
         """Fetch NCRP report in `tenant_id`, or None if missing."""
+        ...
+
+    async def list_ncrp_reports(
+        self,
+        *,
+        tenant_id: UUID,
+        limit: int,
+    ) -> list[NcrpReportRecord]:
+        """List NCRP reports inside `tenant_id` ordered by created_at DESC."""
         ...
 
     async def list_audit_log(

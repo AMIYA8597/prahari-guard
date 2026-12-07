@@ -71,16 +71,26 @@ async def update_policy_draft(
     version: str,
     payload: PolicyUpsertRequest,
     principal: Annotated[Principal, Depends(require(Permission.ADMIN_POLICIES))],
-) -> PolicyOut:
+) -> Response:
     svc = get_policy_admin_service(request)
     actor_uuid = principal.user_id or principal.api_client_id or principal.tenant_id
-    pol = await svc.create_or_update_draft(
-        tenant_id=principal.tenant_id,
-        content=payload.content,
-        actor_user_id=actor_uuid,
-        expected_version=version,
+
+    async def _exec() -> dict[str, Any]:
+        pol = await svc.create_or_update_draft(
+            tenant_id=principal.tenant_id,
+            content=payload.content,
+            actor_user_id=actor_uuid,
+            expected_version=version,
+        )
+        return _to_policy_out(pol).model_dump(mode="json")
+
+    return await run_idempotent(
+        request=request,
+        principal=principal,
+        body_dict=payload.model_dump(mode="json"),
+        status_code=200,
+        handler=_exec,
     )
-    return _to_policy_out(pol)
 
 
 @router.post("/{version}:simulate", response_model=PolicyOut)

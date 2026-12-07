@@ -18,17 +18,17 @@ from prahari.api.schemas.trace import (
     GraphEdgeOut,
     GraphNodeOut,
     RejectRecommendationRequest,
+    TraceListOut,
     TraceOut,
     TraceRecommendationOut,
     TraceRecommendationsListOut,
 )
-from prahari.api.security import get_clock, get_db_engine, require
+from prahari.api.security import get_clock, get_db_engine, get_key_provider, require
 from prahari.api.v1.deps_b6 import actor_from_principal
 from prahari.application.trace.service import FileComplaintInput, TraceService
-from prahari.core.crypto import AesGcmKeyring
 from prahari.domain.authz import Permission, Principal
-from prahari.ports.trace import TraceActor, TraceRecommendationRecord, TraceRepository
-from prahari.settings import Settings
+from prahari.domain.enums import TraceStatus
+from prahari.ports.trace import TraceActor, TraceRecommendationRecord, TraceRecord, TraceRepository
 
 router = APIRouter(prefix="/v1", tags=["trace"])
 
@@ -36,10 +36,9 @@ router = APIRouter(prefix="/v1", tags=["trace"])
 def get_trace_repo(request: Request) -> TraceRepository:
     repo: TraceRepository | None = getattr(request.app.state, "trace_repo", None)
     if repo is None:
-        settings: Settings = request.app.state.settings
         new_repo = PostgresTraceRepository(
             get_db_engine(request),
-            keyring=AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID),
+            keyring=get_key_provider(request).get_pii_keyring(),
         )
         request.app.state.trace_repo = new_repo
         return new_repo
@@ -114,13 +113,7 @@ async def file_complaint(
     )
 
 
-@router.get("/traces/{trace_id}", response_model=TraceOut)
-async def get_trace(
-    request: Request,
-    trace_id: UUID,
-    principal: Annotated[Principal, Depends(require(Permission.TRACES_READ))],
-) -> TraceOut:
-    tr = await _svc(request).get_trace(tenant_id=principal.tenant_id, trace_id=trace_id)
+def _trace_out(tr: TraceRecord) -> TraceOut:
     return TraceOut(
         id=tr.id,
         complaint_id=tr.complaint_id,
@@ -135,6 +128,31 @@ async def get_trace(
         total_untraceable_paise=tr.total_untraceable_paise,
         summary=tr.summary,
     )
+
+
+@router.get("/traces", response_model=TraceListOut)
+async def list_traces(
+    request: Request,
+    principal: Annotated[Principal, Depends(require(Permission.TRACES_READ))],
+    status: Annotated[TraceStatus | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> TraceListOut:
+    items = await _svc(request).list_traces(
+        tenant_id=principal.tenant_id,
+        status=status,
+        limit=limit,
+    )
+    return TraceListOut(items=[_trace_out(t) for t in items])
+
+
+@router.get("/traces/{trace_id}", response_model=TraceOut)
+async def get_trace(
+    request: Request,
+    trace_id: UUID,
+    principal: Annotated[Principal, Depends(require(Permission.TRACES_READ))],
+) -> TraceOut:
+    tr = await _svc(request).get_trace(tenant_id=principal.tenant_id, trace_id=trace_id)
+    return _trace_out(tr)
 
 
 @router.get("/traces/{trace_id}/recommendations", response_model=TraceRecommendationsListOut)

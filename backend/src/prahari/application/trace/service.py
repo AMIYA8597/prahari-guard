@@ -8,7 +8,7 @@ from uuid import UUID
 
 from prahari.core.clock import Clock
 from prahari.core.errors import NotFoundError
-from prahari.domain.enums import TraceStrategy
+from prahari.domain.enums import TraceStatus, TraceStrategy
 from prahari.ports.trace import (
     AccountNeighbourhood,
     ComplaintRecord,
@@ -69,6 +69,15 @@ class TraceService:
             msg = "Trace not found"
             raise NotFoundError(msg)
         return tr
+
+    async def list_traces(
+        self,
+        *,
+        tenant_id: UUID,
+        status: TraceStatus | None = None,
+        limit: int = 50,
+    ) -> list[TraceRecord]:
+        return await self.repo.list_traces(tenant_id=tenant_id, status=status, limit=limit)
 
     async def list_recommendations(
         self,

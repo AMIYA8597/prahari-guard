@@ -45,6 +45,16 @@ class CloseCaseRequest(BaseModel):
     version: int = Field(ge=1)
 
 
+class CreateCaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: CaseKind = CaseKind.MULE_SUSPECT
+    priority: int = Field(default=3, ge=1, le=4)
+    subject_account_id: UUID | None = None
+    alert_id: UUID | None = None
+    initial_note: str | None = Field(default=None, min_length=1, max_length=4000)
+
+
 class AlertOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -143,3 +153,38 @@ class MuleProfileOut(BaseModel):
     declared_ratio_30d: float | None = None
     dormant_reactivated: bool
     new_device_before_burst: bool
+
+
+class AccountDirectoryOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    ifsc: str
+    account_type: str
+    status: str
+    opened_at: datetime
+    balance_paise: int
+    mule_score: float | None = None
+    mule_model: str | None = None
+    top_reasons: list[str]
+
+
+class AccountListOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[AccountDirectoryOut]
+    next_cursor: str | None = None
+    has_more: bool
+
+
+class DashboardSummaryOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    open_alerts: int
+    open_cases: int
+    proposed_holds: int
+    approved_holds: int
+    review_decisions: int
+    active_traces: int
+    quarantined_evidence: int
+    mode: str = "simulated"

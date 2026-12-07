@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
+from prahari.application.investigator.generator import synthesize_grounded_draft
 from prahari.core.clock import Clock
 from prahari.core.errors import ForbiddenError, NotFoundError
 from prahari.domain.audit import VerifyAuditResult
@@ -78,6 +79,44 @@ class InvestigatorService:
             )
         )
 
+    async def list_drafts(self, *, tenant_id: UUID, case_id: UUID) -> list[AiDraftRecord]:
+        drafts = await self.repo.list_drafts(tenant_id=tenant_id, case_id=case_id)
+        if drafts is None:
+            msg = "Case not found"
+            raise NotFoundError(msg)
+        return drafts
+
+    async def generate_draft(
+        self,
+        *,
+        actor: InvestigatorActor,
+        case_id: UUID,
+        kind: DraftKind,
+        language: Language,
+        question: str | None = None,
+    ) -> AiDraftRecord:
+        bundle = await self.get_evidence_bundle(tenant_id=actor.tenant_id, case_id=case_id)
+        generated = await synthesize_grounded_draft(
+            bundle=bundle,
+            kind=kind,
+            language=language,
+            question=question,
+            actor_id=actor.actor_id,
+        )
+        return await self.repo.create_draft(
+            CreateDraftCmd(
+                actor=actor,
+                case_id=case_id,
+                kind=generated.kind,
+                language=generated.language,
+                model=generated.model,
+                prompt_version=generated.prompt_version,
+                body=generated.body,
+                claims=generated.claims,
+                now=self.clock.now(),
+            )
+        )
+
     async def review_draft(
         self,
         *,
@@ -136,6 +175,9 @@ class InvestigatorService:
             raise NotFoundError(msg)
         return rep
 
+    async def list_str_reports(self, *, tenant_id: UUID, limit: int = 50) -> list[StrReportRecord]:
+        return await self.repo.list_str_reports(tenant_id=tenant_id, limit=limit)
+
     async def create_ncrp_report(
         self,
         *,
@@ -156,6 +198,9 @@ class InvestigatorService:
             msg = "NCRP report not found"
             raise NotFoundError(msg)
         return rep
+
+    async def list_ncrp_reports(self, *, tenant_id: UUID, limit: int = 50) -> list[NcrpReportRecord]:
+        return await self.repo.list_ncrp_reports(tenant_id=tenant_id, limit=limit)
 
     async def list_audit_log(
         self,

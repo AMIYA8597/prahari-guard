@@ -28,9 +28,8 @@ from prahari.api.schemas.holds import (
     SopBreachOut,
     SopMisOut,
 )
-from prahari.api.security import get_clock, require
+from prahari.api.security import get_clock, get_key_provider, require
 from prahari.application.holds.service import HoldService, ProposeHoldInput
-from prahari.core.crypto import AesGcmKeyring
 from prahari.domain.authz import Permission, Principal
 from prahari.domain.enums import ActorType, HoldState
 from prahari.ports.holds import (
@@ -49,12 +48,11 @@ def _holds_repo(request: Request) -> HoldsRepository:
     cached: HoldsRepository | None = getattr(request.app.state, "holds_repo", None)
     if cached is not None:
         return cached
-    settings = request.app.state.settings
-    keyring = AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID)
+    kp = get_key_provider(request)
     repo = PostgresHoldsRepository(
         engine=request.app.state.db_engine,
-        keyring=keyring,
-        cursor_signing_key=settings.cursor_signing_key_bytes,
+        keyring=kp.get_pii_keyring(),
+        cursor_signing_key=kp.get_cursor_signing_key(),
     )
     request.app.state.holds_repo = repo
     return repo
@@ -401,6 +399,15 @@ async def list_customer_notices(
     return CustomerNoticesOut(customer_ref=customer_ref, notices=[_notice_out(n) for n in notices])
 
 
+def _sanitize_csv_cell(val: Any) -> Any:
+    """Neutralize spreadsheet formula injection on exported CSV string cells."""
+    if not isinstance(val, str):
+        return val
+    if val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{val}"
+    return val
+
+
 @router.get("/reports/sop-mis", response_model=SopMisOut)
 async def get_sop_mis(
     request: Request,
@@ -427,8 +434,13 @@ async def get_sop_mis(
         buf = io.StringIO()
         writer = csv.DictWriter(buf, fieldnames=list(SopMisOut.model_fields.keys()))
         writer.writeheader()
-        writer.writerow(out.model_dump(mode="json"))
-        return Response(content=buf.getvalue(), media_type="text/csv")
+        row_dict = {k: _sanitize_csv_cell(v) for k, v in out.model_dump(mode="json").items()}
+        writer.writerow(row_dict)
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv",
+            headers={"Content-Disposition": 'attachment; filename="sop-mis.csv"'},
+        )
     return out
 
 
@@ -448,16 +460,20 @@ async def list_sop_breaches(
         for b in page.items:
             writer.writerow(
                 [
-                    str(b.id),
-                    str(b.hold_id) if b.hold_id else "",
-                    b.kind.value,
-                    b.due_at.isoformat(),
-                    b.detected_at.isoformat(),
+                    _sanitize_csv_cell(str(b.id)),
+                    _sanitize_csv_cell(str(b.hold_id) if b.hold_id else ""),
+                    _sanitize_csv_cell(b.kind.value),
+                    _sanitize_csv_cell(b.due_at.isoformat()),
+                    _sanitize_csv_cell(b.detected_at.isoformat()),
                     b.lag_seconds,
-                    b.resolved_at.isoformat() if b.resolved_at else "",
+                    _sanitize_csv_cell(b.resolved_at.isoformat() if b.resolved_at else ""),
                 ]
             )
-        return Response(content=buf.getvalue(), media_type="text/csv")
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv",
+            headers={"Content-Disposition": 'attachment; filename="sop-breaches.csv"'},
+        )
     return SopBreachListOut(
         items=[
             SopBreachOut(

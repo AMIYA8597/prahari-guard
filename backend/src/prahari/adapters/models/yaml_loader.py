@@ -10,7 +10,7 @@ import yaml
 from prahari.domain.policy import CompiledPolicy, compile_policy
 from prahari.domain.scoring import BaselineMuleModel, BaselinePayerModel
 
-_BACKEND_ROOT = Path(__file__).resolve().parents[3]
+_BACKEND_ROOT = Path(__file__).resolve().parents[4]
 
 
 def resolve_config_path(rel_or_abs: str) -> Path:

@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from uuid import UUID
 
 from prahari.adapters.models.yaml_loader import load_baseline_mule_model
 from prahari.core.clock import Clock
 from prahari.core.errors import NotFoundError
 from prahari.core.pagination import Page
-from prahari.domain.enums import AlertStatus, CaseStatus
-from prahari.domain.scoring import BaselineMuleModel
+from prahari.domain.enums import AlertStatus, CaseKind, CaseStatus
+from prahari.domain.scoring import MuleRiskModel
 from prahari.ports.cases import (
+    AccountDirectoryRecord,
     AlertRecord,
     CaseActor,
     CaseEventRecord,
@@ -18,10 +20,22 @@ from prahari.ports.cases import (
     CaseRecord,
     CasesRepository,
     CloseCaseCmd,
+    CreateCaseCmd,
     MuleProfileRecord,
     UpsertMuleEvalCmd,
 )
 from prahari.ports.feature_store import FeatureStore
+
+
+@dataclass(frozen=True, slots=True)
+class CreateCaseInput:
+    """Application input for creating an analyst case manually or from an alert."""
+
+    kind: CaseKind
+    priority: int
+    subject_account_id: UUID | None = None
+    alert_id: UUID | None = None
+    initial_note: str | None = None
 
 
 class MuleMonitorService:
@@ -33,7 +47,7 @@ class MuleMonitorService:
         feature_store: FeatureStore,
         cases_repo: CasesRepository,
         clock: Clock,
-        mule_model: BaselineMuleModel | None = None,
+        mule_model: MuleRiskModel | None = None,
     ) -> None:
         self.feature_store = feature_store
         self.cases_repo = cases_repo
@@ -83,6 +97,35 @@ class CaseManagementService:
         cursor: str | None,
     ) -> Page[AlertRecord]:
         return await self.repo.list_alerts(tenant_id=tenant_id, status=status, limit=limit, cursor=cursor)
+
+    async def get_alert(self, *, tenant_id: UUID, alert_id: UUID) -> AlertRecord:
+        alert = await self.repo.get_alert(tenant_id=tenant_id, alert_id=alert_id)
+        if alert is None:
+            msg = "Alert not found"
+            raise NotFoundError(msg)
+        return alert
+
+    async def list_accounts(
+        self,
+        *,
+        tenant_id: UUID,
+        limit: int,
+        cursor: str | None,
+    ) -> Page[AccountDirectoryRecord]:
+        return await self.repo.list_accounts(tenant_id=tenant_id, limit=limit, cursor=cursor)
+
+    async def create_case(self, *, actor: CaseActor, payload: CreateCaseInput) -> CaseRecord:
+        return await self.repo.create_case(
+            CreateCaseCmd(
+                actor=actor,
+                kind=payload.kind,
+                priority=payload.priority,
+                subject_account_id=payload.subject_account_id,
+                alert_id=payload.alert_id,
+                initial_note=payload.initial_note,
+                at=self.clock.now(),
+            )
+        )
 
     async def dismiss_alert(self, *, actor: CaseActor, alert_id: UUID, reason: str) -> AlertRecord:
         return await self.repo.dismiss_alert(

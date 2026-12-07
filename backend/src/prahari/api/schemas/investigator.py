@@ -60,6 +60,14 @@ class CreateDraftRequest(BaseModel):
     content: DraftContentIn
 
 
+class GenerateDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: DraftKind = DraftKind.CASE_NARRATIVE
+    language: Language = Language.EN
+    question: str | None = Field(default=None, min_length=3, max_length=1000)
+
+
 class ReviewDraftRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -84,6 +92,12 @@ class AiDraftOut(BaseModel):
     created_at: datetime
 
 
+class AiDraftListOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[AiDraftOut]
+
+
 class CreateStrRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -104,6 +118,12 @@ class StrReportOut(BaseModel):
     created_at: datetime
 
 
+class StrReportListOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[StrReportOut]
+
+
 class CreateNcrpRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -119,6 +139,12 @@ class NcrpReportOut(BaseModel):
     payload: dict[str, Any]
     submitted_at: datetime | None = None
     created_at: datetime
+
+
+class NcrpReportListOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[NcrpReportOut]
 
 
 class AuditLogItemOut(BaseModel):

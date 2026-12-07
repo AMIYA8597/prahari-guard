@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from prahari.adapters.db.repositories.investigator_repo import PostgresInvestigatorRepository
 from prahari.api.idempotency import run_idempotent
 from prahari.api.schemas.investigator import (
+    AiDraftListOut,
     AiDraftOut,
     AuditListOut,
     AuditLogItemOut,
@@ -19,8 +20,11 @@ from prahari.api.schemas.investigator import (
     CreateStrRequest,
     EvidenceBundleOut,
     EvidenceItemOut,
+    GenerateDraftRequest,
+    NcrpReportListOut,
     NcrpReportOut,
     ReviewDraftRequest,
+    StrReportListOut,
     StrReportOut,
 )
 from prahari.api.security import get_clock, get_db_engine, require
@@ -129,6 +133,46 @@ async def get_evidence_bundle(
     )
 
 
+@router.get("/investigator/cases/{case_id}/drafts", response_model=AiDraftListOut)
+async def list_drafts(
+    request: Request,
+    case_id: UUID,
+    principal: Annotated[Principal, Depends(require(Permission.INVESTIGATOR_READ_EVIDENCE))],
+) -> AiDraftListOut:
+    items = await _svc(request).list_drafts(tenant_id=principal.tenant_id, case_id=case_id)
+    return AiDraftListOut(items=[_draft_out(d) for d in items])
+
+
+@router.post("/investigator/cases/{case_id}/drafts:generate", response_model=AiDraftOut, status_code=201)
+async def generate_draft(
+    request: Request,
+    case_id: UUID,
+    principal: Annotated[Principal, Depends(require(Permission.INVESTIGATOR_WRITE_DRAFT))],
+    payload: GenerateDraftRequest | None = None,
+) -> Response:
+    svc = _svc(request)
+    actor = _actor(request, principal)
+    req = payload or GenerateDraftRequest()
+
+    async def _exec() -> dict[str, Any]:
+        rec = await svc.generate_draft(
+            actor=actor,
+            case_id=case_id,
+            kind=req.kind,
+            language=req.language,
+            question=req.question,
+        )
+        return _draft_out(rec).model_dump(mode="json")
+
+    return await run_idempotent(
+        request=request,
+        principal=principal,
+        body_dict=req.model_dump(mode="json"),
+        status_code=201,
+        handler=_exec,
+    )
+
+
 @router.post("/investigator/cases/{case_id}/drafts", response_model=AiDraftOut, status_code=201)
 async def create_draft(
     request: Request,
@@ -224,6 +268,16 @@ async def reject_draft(
     )
 
 
+@router.get("/reports/str", response_model=StrReportListOut)
+async def list_str_reports(
+    request: Request,
+    principal: Annotated[Principal, Depends(require(Permission.REPORTS_READ))],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> StrReportListOut:
+    rows = await _svc(request).list_str_reports(tenant_id=principal.tenant_id, limit=limit)
+    return StrReportListOut(items=[_str_out(r) for r in rows])
+
+
 @router.post("/reports/str", response_model=StrReportOut, status_code=201)
 async def create_str_report(
     request: Request,
@@ -280,6 +334,16 @@ async def export_str_report(
 ) -> StrReportOut:
     rec = await _svc(request).get_str_export(tenant_id=principal.tenant_id, report_id=report_id)
     return _str_out(rec)
+
+
+@router.get("/reports/ncrp", response_model=NcrpReportListOut)
+async def list_ncrp_reports(
+    request: Request,
+    principal: Annotated[Principal, Depends(require(Permission.REPORTS_READ))],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> NcrpReportListOut:
+    rows = await _svc(request).list_ncrp_reports(tenant_id=principal.tenant_id, limit=limit)
+    return NcrpReportListOut(items=[_ncrp_out(r) for r in rows])
 
 
 @router.post("/reports/ncrp/{hold_id}", response_model=NcrpReportOut, status_code=201)

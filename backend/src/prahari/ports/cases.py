@@ -130,6 +130,35 @@ class CloseCaseCmd:
     at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class CreateCaseCmd:
+    """Command bundle to create an analyst case manually or from an alert."""
+
+    actor: CaseActor
+    kind: CaseKind
+    priority: int
+    subject_account_id: UUID | None
+    alert_id: UUID | None
+    initial_note: str | None
+    at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class AccountDirectoryRecord:
+    """Pseudonymous tenant account directory row with optional latest mule risk score."""
+
+    tenant_id: UUID
+    id: UUID
+    ifsc: str
+    account_type: str
+    status: str
+    opened_at: datetime
+    balance_paise: int
+    mule_score: float | None = None
+    mule_model: str | None = None
+    top_reasons: tuple[str, ...] = ()
+
+
 class CasesRepository(Protocol):
     """Repository port for alerts, cases, notes, events, and mule profiles."""
 
@@ -146,6 +175,16 @@ class CasesRepository(Protocol):
         """Fetch account's stored mule profile (`404` if missing or cross-tenant)."""
         ...
 
+    async def list_accounts(
+        self,
+        *,
+        tenant_id: UUID,
+        limit: int,
+        cursor: str | None,
+    ) -> Page[AccountDirectoryRecord]:
+        """List pseudonymous accounts in `tenant_id` with optional mule score summary."""
+        ...
+
     async def list_alerts(
         self,
         *,
@@ -155,6 +194,19 @@ class CasesRepository(Protocol):
         cursor: str | None,
     ) -> Page[AlertRecord]:
         """List tenant alerts with signed keyset pagination."""
+        ...
+
+    async def get_alert(
+        self,
+        *,
+        tenant_id: UUID,
+        alert_id: UUID,
+    ) -> AlertRecord | None:
+        """Fetch single alert inside `tenant_id` (`404` if missing or cross-tenant)."""
+        ...
+
+    async def create_case(self, cmd: CreateCaseCmd) -> CaseRecord:
+        """Create a new investigation case atomically with event, optional alert link, and audit log."""
         ...
 
     async def dismiss_alert(

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from prahari.domain.enums import (
     ActorType,
@@ -252,6 +253,12 @@ class PolicyOut(BaseModel):
     activated_at: datetime | None = None
 
 
+_SAFE_ARTIFACT_URI_RE = re.compile(
+    r"^(?:supabase://[a-z0-9._\-/]+|s3://[a-z0-9._\-/]+|local://[a-zA-Z0-9._\-/]+|models/[a-zA-Z0-9._\-/]+)$"
+)
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
 class CreateModelRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -259,11 +266,34 @@ class CreateModelRequest(BaseModel):
     version: str = Field(min_length=1, max_length=32)
     kind: ModelKind
     format: ModelFormat = ModelFormat.BUILTIN
-    artifact_uri: str | None = None
-    artifact_sha256: str | None = None
-    feature_schema_version: str = "fs-1"
+    artifact_uri: str | None = Field(default=None, max_length=256)
+    artifact_sha256: str | None = Field(default=None, min_length=64, max_length=64)
+    feature_schema_version: str = Field(default="fs-1", min_length=2, max_length=32)
     metrics: dict[str, Any] = Field(default_factory=dict)
     status: ModelStatus = ModelStatus.REGISTERED
+
+    @field_validator("artifact_uri")
+    @classmethod
+    def _validate_artifact_uri(cls, val: str | None) -> str | None:
+        if val is None:
+            return None
+        if ".." in val or not _SAFE_ARTIFACT_URI_RE.fullmatch(val):
+            msg = (
+                "artifact_uri must be a safe supabase://, s3://, local://, or models/ path without traversal"
+            )
+            raise ValueError(msg)
+        return val
+
+    @field_validator("artifact_sha256")
+    @classmethod
+    def _validate_sha256(cls, val: str | None) -> str | None:
+        if val is None:
+            return None
+        lowered = val.lower()
+        if not _SHA256_HEX_RE.fullmatch(lowered):
+            msg = "artifact_sha256 must be a 64-character lowercase hex digest"
+            raise ValueError(msg)
+        return lowered
 
 
 class ModelOut(BaseModel):

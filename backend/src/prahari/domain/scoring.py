@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from prahari.core.errors import ValidationError
 from prahari.domain.features.schema import FeatureSchemaFs1, MuleFeatureVector
@@ -76,6 +76,30 @@ class PayeeRiskFused:
     basis: str
     reasons: tuple[str, ...]
     consortium_level: str | None
+
+
+class PayerRiskModel(Protocol):
+    """Protocol implemented by Layer 1 BaselinePayerModel and Layer 2 ONNX/LightGBM adapters."""
+
+    model_label: str
+
+    def score(
+        self,
+        *,
+        features: FeatureSchemaFs1,
+        amount_paise: int,
+        customer_age_years: int | None,
+        hour_ist: int,
+        session: SessionSignals,
+    ) -> ModelScoreResult: ...
+
+
+class MuleRiskModel(Protocol):
+    """Protocol implemented by Layer 1 BaselineMuleModel and Layer 2 Hybrid Mule adapters."""
+
+    model_label: str
+
+    def score(self, mule: MuleFeatureVector) -> ModelScoreResult: ...
 
 
 def _top_reasons_sorted(contributions: list[tuple[str, float]]) -> tuple[str, ...]:

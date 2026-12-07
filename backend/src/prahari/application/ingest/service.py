@@ -28,7 +28,7 @@ from prahari.api.schemas.ingest import (
     UpsertCustomerResponse,
 )
 from prahari.core.clock import Clock
-from prahari.core.crypto import AesGcmKeyring, BlindIndexer, ConsortiumHasher, normalise
+from prahari.core.crypto import AesGcmKeyring, BlindIndexer, ConsortiumHasher, KeyProvider, normalise
 from prahari.core.errors import IdempotencyConflictError, NotFoundError, ValidationError
 from prahari.core.ids import new_id
 from prahari.domain.enums import CounterpartyKind, IdentifierType
@@ -68,8 +68,15 @@ class IngestService:
     repo: IngestRepository
     settings: Settings
     clock: Clock
+    key_provider: KeyProvider | None = None
 
     def _crypto(self) -> tuple[AesGcmKeyring, BlindIndexer, ConsortiumHasher]:
+        if self.key_provider is not None:
+            return (
+                self.key_provider.get_pii_keyring(),
+                BlindIndexer(self.key_provider.get_blind_index_key()),
+                self.key_provider.get_consortium_hasher(),
+            )
         return (
             AesGcmKeyring(self.settings.pii_keys, self.settings.PII_ACTIVE_KID),
             BlindIndexer(self.settings.blind_index_key_bytes),

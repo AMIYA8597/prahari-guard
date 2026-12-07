@@ -5,34 +5,34 @@ from __future__ import annotations
 from fastapi import Request
 
 from prahari.adapters.db.repositories.payments_repo import PostgresPaymentsRepository
-from prahari.adapters.features import (
-    InMemoryFeatureStore,
-    PostgresFeatureStore,
-    RedisFeatureStore,
-    ResilientFeatureStore,
-)
-from prahari.api.security import get_clock, get_db_engine
+from prahari.adapters.models.ai_bridge import AiPayerModelBridge
+from prahari.adapters.models.yaml_loader import load_baseline_payer_model
+from prahari.api.security import get_clock, get_db_engine, get_key_provider
 from prahari.application.payments.admin_service import (
     CustomerControlsService,
     ModelRegistryService,
     PolicyAdminService,
 )
-from prahari.application.payments.scoring_service import PaymentScoringService
+from prahari.application.payments.scoring_service import (
+    PaymentScoringService,
+    ScoringConfigDeps,
+)
 from prahari.domain.authz import Principal
 from prahari.domain.enums import ActorType
+from prahari.domain.scoring import PayerRiskModel
 from prahari.ports.feature_store import FeatureStore
 from prahari.ports.payments import PaymentsRepository
 from prahari.settings import Settings
+from prahari.workers.bootstrap import build_feature_store
 
 
 def get_payments_repo(request: Request) -> PaymentsRepository:
     """Resolve PaymentsRepository from app.state or construct PostgresPaymentsRepository."""
     repo: PaymentsRepository | None = getattr(request.app.state, "payments_repo", None)
     if repo is None:
-        settings: Settings = request.app.state.settings
         repo = PostgresPaymentsRepository(
             get_db_engine(request),
-            cursor_signing_key=settings.cursor_signing_key_bytes,
+            cursor_signing_key=get_key_provider(request).get_cursor_signing_key(),
         )
         request.app.state.payments_repo = repo
     return repo
@@ -44,27 +44,31 @@ def get_feature_store(request: Request) -> FeatureStore:
     if store is not None:
         return store
     settings: Settings = request.app.state.settings
-    impl = settings.FEATURE_STORE_IMPL
-    if impl == "memory":
-        store = InMemoryFeatureStore()
-    elif impl == "postgres":
-        store = PostgresFeatureStore(get_db_engine(request))
-    elif impl == "redis":
-        redis_client = getattr(request.app.state, "redis", None)
-        store = InMemoryFeatureStore() if redis_client is None else RedisFeatureStore(redis_client)
-    else:
-        pg = PostgresFeatureStore(get_db_engine(request))
-        redis_client = getattr(request.app.state, "redis", None)
-        if redis_client is not None:
-            store = ResilientFeatureStore(
-                primary=RedisFeatureStore(redis_client),
-                fallback=pg,
-                timeout_ms=settings.FEATURE_STORE_TIMEOUT_MS,
-            )
-        else:
-            store = pg
+    store = build_feature_store(
+        settings,
+        db_engine=get_db_engine(request),
+        redis_client=getattr(request.app.state, "redis", None),
+    )
     request.app.state.feature_store = store
     return store
+
+
+def get_payer_model(request: Request) -> PayerRiskModel:
+    """Resolve and cache configured PayerRiskModel (`yaml` baseline or optional `onnx` bridge)."""
+    cached: PayerRiskModel | None = getattr(request.app.state, "payer_model", None)
+    if cached is not None:
+        return cached
+    settings: Settings = request.app.state.settings
+    model: PayerRiskModel
+    if settings.PAYER_MODEL_PROVIDER == "onnx":
+        model = AiPayerModelBridge(
+            manifest_path=settings.AI_MANIFEST_PATH,
+            require_approved=(settings.ENV == "prod"),
+        )
+    else:
+        model = load_baseline_payer_model()
+    request.app.state.payer_model = model
+    return model
 
 
 def get_scoring_service(request: Request) -> PaymentScoringService:
@@ -75,6 +79,10 @@ def get_scoring_service(request: Request) -> PaymentScoringService:
         feature_store=get_feature_store(request),
         settings=settings,
         clock=get_clock(request),
+        model_deps=ScoringConfigDeps(
+            payer_model=get_payer_model(request),
+            key_provider=get_key_provider(request),
+        ),
     )
 
 
@@ -84,6 +92,7 @@ def get_controls_service(request: Request) -> CustomerControlsService:
         repo=get_payments_repo(request),
         settings=request.app.state.settings,
         clock=get_clock(request),
+        key_provider=get_key_provider(request),
     )
 
 

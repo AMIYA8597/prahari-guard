@@ -17,7 +17,7 @@ from prahari.adapters.models.yaml_loader import (
     load_default_compiled_policy,
 )
 from prahari.core.clock import Clock
-from prahari.core.crypto import BlindIndexer, ConsortiumHasher, normalise
+from prahari.core.crypto import BlindIndexer, ConsortiumHasher, KeyProvider, normalise
 from prahari.core.errors import (
     ConflictError,
     ForbiddenError,
@@ -51,9 +51,9 @@ from prahari.domain.payments import (
 )
 from prahari.domain.policy import CompiledPolicy, PolicyEvalResult, compile_policy, evaluate_policy
 from prahari.domain.scoring import (
-    BaselinePayerModel,
     ModelScoreResult,
     PayeeRiskFused,
+    PayerRiskModel,
     SessionSignals,
     fuse_payee_risk,
     risk_band,
@@ -213,10 +213,11 @@ class ScoreInput:
 
 @dataclass(frozen=True, slots=True)
 class ScoringConfigDeps:
-    """Optional overrides for PaymentScoringService models and baseline policy."""
+    """Optional overrides for PaymentScoringService models, policy, and key provider."""
 
-    payer_model: BaselinePayerModel | None = None
+    payer_model: PayerRiskModel | None = None
     default_policy: CompiledPolicy | None = None
+    key_provider: KeyProvider | None = None
 
 
 class PaymentScoringService:
@@ -236,6 +237,7 @@ class PaymentScoringService:
         self.settings = settings
         self.clock = clock
         deps = model_deps or ScoringConfigDeps()
+        self._key_provider = deps.key_provider
         self._payer_model = deps.payer_model or load_baseline_payer_model()
         if deps.default_policy is None:
             _, default_policy = load_default_compiled_policy(settings.POLICY_DEFAULT_PATH)
@@ -253,6 +255,11 @@ class PaymentScoringService:
         return compiled
 
     def _crypto(self) -> tuple[BlindIndexer, ConsortiumHasher]:
+        if self._key_provider is not None:
+            return (
+                BlindIndexer(self._key_provider.get_blind_index_key()),
+                self._key_provider.get_consortium_hasher(),
+            )
         return (
             BlindIndexer(self.settings.blind_index_key_bytes),
             ConsortiumHasher(self.settings.consortium_keys, self.settings.CONSORTIUM_ACTIVE_KID),
@@ -634,7 +641,12 @@ class PaymentScoringService:
             msg = f"Cannot submit trusted confirmation in state {dec.state}"
             raise InvalidStateTransitionError(msg)
 
-        blind = BlindIndexer(self.settings.blind_index_key_bytes)
+        blind_key = (
+            self._key_provider.get_blind_index_key()
+            if self._key_provider is not None
+            else self.settings.blind_index_key_bytes
+        )
+        blind = BlindIndexer(blind_key)
         conf_bidx = blind.digest(IdentifierType.MOBILE, confirmer_mobile)
         active_bidx = await self.repo.get_active_trusted_contact_bidx(
             tenant_id=actor.tenant_id,

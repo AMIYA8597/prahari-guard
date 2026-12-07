@@ -145,6 +145,16 @@ class TraceRepository(Protocol):
         """Fetch trace header if owned by `tenant_id` (404 cross-tenant)."""
         ...
 
+    async def list_traces(
+        self,
+        *,
+        tenant_id: UUID,
+        status: TraceStatus | None,
+        limit: int,
+    ) -> list[TraceRecord]:
+        """List recent traces requested by `tenant_id`."""
+        ...
+
     async def list_recommendations(
         self,
         *,

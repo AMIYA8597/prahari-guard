@@ -48,6 +48,12 @@ class TraceOut(BaseModel):
     summary: dict[str, Any] | None = None
 
 
+class TraceListOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[TraceOut]
+
+
 class TraceRecommendationOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -20,7 +20,7 @@ from prahari.api.schemas.consortium import (
     ShareSignalOut,
     ShareSignalRequest,
 )
-from prahari.api.security import get_clock, get_db_engine, require
+from prahari.api.security import get_clock, get_db_engine, get_key_provider, require
 from prahari.api.v1.deps_b6 import actor_from_principal
 from prahari.application.consortium.service import (
     ConsortiumService,
@@ -36,7 +36,6 @@ from prahari.ports.consortium import (
     ConsortiumIdentifierView,
     ConsortiumRepository,
 )
-from prahari.settings import Settings
 
 router = APIRouter(prefix="/v1/consortium", tags=["consortium"])
 
@@ -51,11 +50,10 @@ def get_consortium_repo(request: Request) -> ConsortiumRepository:
 
 
 def _svc(request: Request) -> ConsortiumService:
-    settings: Settings = request.app.state.settings
     return ConsortiumService(
         repo=get_consortium_repo(request),
         clock=get_clock(request),
-        cursor_signing_key=settings.cursor_signing_key_bytes,
+        cursor_signing_key=get_key_provider(request).get_cursor_signing_key(),
     )
 
 
