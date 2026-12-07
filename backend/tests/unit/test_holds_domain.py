@@ -387,3 +387,49 @@ def test_notices_multilingual_sop_fields_and_masking_and_retention() -> None:
     )
     ret = compute_retention_until(placed_at=t0, account_closed_at=datetime(2026, 12, 4, tzinfo=UTC), cfg=cfg)
     assert ret.year == 2036
+
+
+def test_hold_maker_checker_blocks_user_prefixed_actor_id() -> None:
+    """Regression: `actor_from_principal` stores `user:<uuid>` in `proposed_by`."""
+    proposer_id = uuid4()
+    first_approver_id = uuid4()
+    cfg = default_sop_config()
+    proposed = HoldView(
+        id=uuid4(),
+        scope=HoldScope.ACCOUNT,
+        amount_paise=None,
+        basis=HoldBasis.SUSPECTED_MULE_TRANSACTION,
+        state=HoldState.PROPOSED,
+        proposed_by=f"user:{proposer_id}",
+        approved_by=None,
+        second_approved_by=None,
+        placed_at=None,
+        notify_due_at=None,
+        notified_at=None,
+        explanation_due_at=None,
+        explanation_received_at=None,
+        decision_due_at=None,
+        decided_at=None,
+        decision=None,
+        decision_notify_due_at=None,
+        decision_notified_at=None,
+        reference_date=None,
+        auto_release_at=None,
+        max_expiry_at=None,
+        lea_valid_until=None,
+    )
+    with pytest.raises(SopViolationError):
+        validate_first_approval(proposed, approver_id=proposer_id)
+
+    pending_second = replace(
+        proposed,
+        state=HoldState.PENDING_SECOND_APPROVAL,
+        approved_by=first_approver_id,
+    )
+    with pytest.raises(SopViolationError):
+        validate_second_approval(
+            pending_second,
+            second_approver_id=proposer_id,
+            roles=frozenset({Role.COMPLIANCE_OFFICER}),
+            cfg=cfg,
+        )

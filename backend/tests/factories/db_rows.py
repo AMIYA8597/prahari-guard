@@ -555,6 +555,27 @@ def _build_ops_and_sop_rows(
             "prev_hash": b"\x00" * 32,
             "hash": det_bytes(seed, "audithash"),
         },
+        "evidence_files": {
+            "id": ids["evidence_file_id"],
+            "tenant_id": tenant_id,
+            "case_id": case_id,
+            "original_filename": f"evidence-{seed}.txt",
+            "sanitized_filename": f"evidence-{seed}.txt",
+            "declared_content_type": "text/plain",
+            "detected_mime_type": "text/plain",
+            "size_bytes": 128,
+            "sha256_hex": f"{seed:064x}",
+            "storage_key": f"quarantine/{tenant_id}/{case_id}/{ids['evidence_file_id']}.bin",
+            "quarantine_status": "QUARANTINED",
+            "scan_engine": None,
+            "scan_verdict": None,
+            "rejection_reason": None,
+            "uploaded_by": str(user_id),
+            "uploaded_at": now,
+            "scanned_at": None,
+            "reviewed_by": None,
+            "reviewed_at": None,
+        },
     }
     trace_row = {
         "id": trace_id,
@@ -611,6 +632,7 @@ async def insert_tenant_fixture_bundle(
         "draft_id": det_uuid(seed, 34),
         "str_id": det_uuid(seed, 35),
         "ncrp_id": det_uuid(seed, 36),
+        "evidence_file_id": det_uuid(seed, 37),
     }
     digests = {
         "mobile": det_bytes(seed, "mob"),
@@ -662,6 +684,7 @@ async def insert_tenant_fixture_bundle(
         ("ncrp_reports", tables.ncrp_reports, rows["ncrp_reports"]),
         ("idempotency_keys", tables.idempotency_keys, rows["idempotency_keys"]),
         ("audit_log", tables.audit_log, rows["audit_log"]),
+        ("evidence_files", tables.evidence_files, rows["evidence_files"]),
     ]
     for _, tbl, values in insert_order:
         await conn.execute(insert(tbl).values(**values))

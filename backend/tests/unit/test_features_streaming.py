@@ -145,7 +145,7 @@ class _FakeRedisClient:
 
         keys = keys_and_args[:numkeys]
         args = keys_and_args[numkeys:]
-        if len(keys) == 2:
+        if len(keys) == 2 and keys[0].startswith("vel:"):
             z_key, h_key = keys
             at_ms, member, cutoff_str, bucket, amt_str, is_new = args
             cutoff = float(cutoff_str)
@@ -156,6 +156,29 @@ class _FakeRedisClient:
             h[f"s:{bucket}"] = str(int(h.get(f"s:{bucket}", "0")) + int(amt_str))
             if is_new == "1":
                 h[f"np:{bucket}"] = str(int(h.get(f"np:{bucket}", "0")) + 1)
+            return b"1"
+
+        if len(keys) == 2 and keys[0].startswith("welford:"):
+            welford_key, edges_key = keys
+            x_str, payee_hex, amt_str, at_ms = args
+            x = float(x_str)
+            wh = self.hashes.setdefault(welford_key, {})
+            n = int(wh.get("n", "0")) + 1
+            mean = float(wh.get("mean", "0"))
+            m2 = float(wh.get("m2", "0"))
+            delta = x - mean
+            mean += delta / n
+            m2 += delta * (x - mean)
+            wh["n"] = str(n)
+            wh["mean"] = repr(mean)
+            wh["m2"] = repr(m2)
+            eh = self.hashes.setdefault(edges_key, {})
+            raw_edge = eh.get(payee_hex)
+            edge = json.loads(raw_edge) if raw_edge else {"payment_count": 0, "total_paise": 0}
+            edge["payment_count"] = int(edge.get("payment_count", 0)) + 1
+            edge["total_paise"] = int(edge.get("total_paise", 0)) + int(amt_str)
+            edge["last_paid_ms"] = int(at_ms)
+            eh[payee_hex] = json.dumps(edge)
             return b"1"
 
         now_ms = int(args[0])

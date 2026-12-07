@@ -29,6 +29,7 @@ from sqlalchemy.exc import DBAPIError
 
 from prahari.adapters.db import tables
 from prahari.domain import enums
+from prahari.domain.evidence import EvidenceQuarantineStatus
 from tests.factories.db_rows import (
     BASE_TIME,
     SEED_TENANT_PRBA,
@@ -75,6 +76,7 @@ TENANT_SCOPED_TABLES = [
     tables.str_reports,
     tables.ncrp_reports,
     tables.idempotency_keys,
+    tables.evidence_files,
 ]
 
 ENUM_COLUMN_MAP: dict[tuple[str, str], type[StrEnum]] = {
@@ -133,6 +135,7 @@ ENUM_COLUMN_MAP: dict[tuple[str, str], type[StrEnum]] = {
     ("jobs", "status"): enums.JobStatus,
     ("idempotency_keys", "status"): enums.IdempotencyStatus,
     ("audit_log", "actor_type"): enums.ActorType,
+    ("evidence_files", "quarantine_status"): EvidenceQuarantineStatus,
 }
 
 
@@ -142,8 +145,8 @@ MIN_PARTITION_COUNT = 4
 _SA_TYPE_MAP: tuple[tuple[type[Any], str], ...] = (
     (UUID, "uuid"),
     (SmallInteger, "smallint"),
-    (Integer, "integer"),
     (BigInteger, "bigint"),
+    (Integer, "integer"),
     (Boolean, "boolean"),
     (Text, "text"),
     (LargeBinary, "bytea"),
@@ -485,3 +488,56 @@ async def test_decision_immutability_trigger(db_as: Any) -> None:
             .values(state="APPROVED", next_deadline_at=None, version=2)
         )
         assert res.rowcount == 1
+
+
+async def test_models_app_config_and_consortium_signal_rls(db_as: Any) -> None:
+    """SEC-002/008: Tenant scope cannot mutate models/app_config or forge another bank's signal."""
+    async with db_as("prahari_api", SEED_TENANT_PRBA, "tenant") as conn:
+        sp = await conn.begin_nested()
+        try:
+            with pytest.raises(DBAPIError):
+                await conn.execute(
+                    insert(tables.models).values(
+                        id=det_uuid(701, 1),
+                        name="evil_model",
+                        version="1.0",
+                        kind="PAYER_APP",
+                        format="BUILTIN",
+                        feature_schema_version="fs-1",
+                        metrics={},
+                        status="CHAMPION",
+                        created_at=BASE_TIME,
+                    )
+                )
+        finally:
+            await sp.rollback()
+
+        sp2 = await conn.begin_nested()
+        try:
+            with pytest.raises(DBAPIError):
+                await conn.execute(
+                    insert(tables.app_config).values(
+                        key="evil",
+                        value={"x": 1},
+                        updated_at=BASE_TIME,
+                    )
+                )
+        finally:
+            await sp2.rollback()
+
+    async with db_as("prahari_api", SEED_TENANT_PRBA, "consortium") as conn:
+        sp3 = await conn.begin_nested()
+        try:
+            with pytest.raises(DBAPIError):
+                await conn.execute(
+                    insert(tables.consortium_signals).values(
+                        id=det_uuid(702, 1),
+                        reporting_tenant_id=SEED_TENANT_PRBB,
+                        net_id=det_bytes(702, "n"),
+                        id_type="VPA",
+                        signal="MULE_CONFIRMED",
+                        created_at=BASE_TIME,
+                    )
+                )
+        finally:
+            await sp3.rollback()

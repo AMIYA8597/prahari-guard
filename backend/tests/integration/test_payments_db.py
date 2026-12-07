@@ -35,16 +35,16 @@ async def test_t_pay_10_decision_evidence_immutable_and_rls() -> None:
 
     try:
         async with engine.begin() as conn:
-            for tid, code, bcode in (
-                (tenant_a, f"pa_{tenant_a.hex[:6]}", "PRBA"),
-                (tenant_b, f"pb_{tenant_b.hex[:6]}", "PRBB"),
+            for tid, code in (
+                (tenant_a, f"PA_{tenant_a.hex[-8:].upper()}"),
+                (tenant_b, f"PB_{tenant_b.hex[-8:].upper()}"),
             ):
                 await conn.execute(
                     text(
-                        "INSERT INTO prahari.tenants(id, code, name, bank_code, status, created_at) "
-                        "VALUES (:id, :code, :code, :bcode, 'ACTIVE', :now)"
+                        "INSERT INTO prahari.tenants(id, code, name, kind, bank_code, created_at) "
+                        "VALUES (:id, :code, :code, 'BANK', NULL, :now)"
                     ),
-                    {"id": tid, "code": code, "bcode": bcode, "now": now},
+                    {"id": tid, "code": code, "now": now},
                 )
         async with tenant_tx(engine, tenant_a) as conn:
             await conn.execute(
@@ -63,7 +63,7 @@ async def test_t_pay_10_decision_evidence_immutable_and_rls() -> None:
                     "account_bidx, ifsc, account_type, status, opened_at, declared_profile, "
                     "balance_paise, created_at, updated_at) "
                     "VALUES (:aid, :tid, :cid, '\\x00', :bidx, 'PRBA0000001', 'INDIVIDUAL', 'ACTIVE', "
-                    ":opened, '{}'::jsonb, 1000000, :now, :now)"
+                    ":opened, CAST(:prof AS jsonb), 1000000, :now, :now)"
                 ),
                 {
                     "aid": acct_id,
@@ -71,6 +71,7 @@ async def test_t_pay_10_decision_evidence_immutable_and_rls() -> None:
                     "cid": cust_id,
                     "bidx": b"\x01" * 32,
                     "opened": now - timedelta(days=30),
+                    "prof": '{"expected_monthly_credit_paise":100000,"occupation":"SELF"}',
                     "now": now,
                 },
             )
@@ -140,9 +141,9 @@ async def test_t_pay_10_decision_evidence_immutable_and_rls() -> None:
                 await conn.execute(
                     text(
                         "UPDATE prahari.payment_decisions "
-                        "SET feature_snapshot = '{\"tampered\":true}'::jsonb WHERE id = :id"
+                        "SET feature_snapshot = CAST(:snap AS jsonb) WHERE id = :id"
                     ),
-                    {"id": dec_id},
+                    {"id": dec_id, "snap": '{"tampered":true}'},
                 )
     finally:
         await engine.dispose()

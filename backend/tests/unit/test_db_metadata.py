@@ -63,6 +63,9 @@ def test_metadata_schema_and_table_count() -> None:
         "prahari.outbox",
         "prahari.idempotency_keys",
         "prahari.audit_log",
+        "prahari.evidence_files",
+        "prahari.revoked_tokens",
+        "prahari.revoked_user_sessions",
     }
     assert set(tables.metadata.tables.keys()) == expected_tables
 

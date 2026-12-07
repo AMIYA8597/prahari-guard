@@ -34,9 +34,9 @@ async def test_investigator_audit_chain_tamper_detection_t_aud_01() -> None:
             await conn.execute(
                 text(
                     "INSERT INTO prahari.tenants(id, code, name, kind, bank_code, created_at) "
-                    "VALUES (:id, :c, :c, 'BANK', 'PRBA', :now)"
+                    "VALUES (:id, :c, :c, 'BANK', NULL, :now)"
                 ),
-                {"id": tid, "c": f"ta_{tid.hex[:6]}", "now": now},
+                {"id": tid, "c": f"TA_{tid.hex[-8:].upper()}", "now": now},
             )
 
         async with tenant_tx(engine, tid) as conn:

@@ -47,19 +47,26 @@ async def _setup_b6_env() -> dict[str, Any]:
     auth_repo = FakeAuthRepository()
     tenant_id = uuid4()
     other_tenant_id = uuid4()
+    platform_tenant_id = uuid4()
     auth_repo.register_tenant(tenant_id, "PRBA", TenantKind.BANK)
     auth_repo.register_tenant(other_tenant_id, "PRBB", TenantKind.BANK)
+    auth_repo.register_tenant(platform_tenant_id, "PLATFORM", TenantKind.PLATFORM)
 
     admin_a = uuid4()
     admin_b = uuid4()
     analyst_id = uuid4()
     other_user = uuid4()
+    platform_admin = uuid4()
     auth_repo.memberships[(tenant_id, admin_a, Role.BANK_ADMIN)] = ("Admin A", True)
     auth_repo.memberships[(tenant_id, admin_a, Role.NODAL_OFFICER)] = ("Admin A", True)
     auth_repo.memberships[(tenant_id, admin_b, Role.BANK_ADMIN)] = ("Admin B", True)
     auth_repo.memberships[(tenant_id, analyst_id, Role.ANALYST)] = ("Analyst", True)
     auth_repo.memberships[(other_tenant_id, other_user, Role.BANK_ADMIN)] = ("Other Bank", True)
     auth_repo.memberships[(other_tenant_id, other_user, Role.ANALYST)] = ("Other Bank", True)
+    auth_repo.memberships[(platform_tenant_id, platform_admin, Role.PLATFORM_ADMIN)] = (
+        "Platform Admin",
+        True,
+    )
 
     app = create_app(settings)
     app.state.clock = clock
@@ -157,6 +164,7 @@ async def _setup_b6_env() -> dict[str, Any]:
         "admin_b": _token(admin_b),
         "analyst": _token(analyst_id),
         "other_bank": _token(other_user),
+        "platform_admin": _token(platform_admin),
     }
 
 
@@ -436,17 +444,55 @@ async def test_t_pay_07_degraded_shadow_policy_and_latency_t_pay_12_13() -> None
         )
         assert r_live.json()["action"] == "ALLOW"
 
+        # SEC-002: BANK_ADMIN cannot register/promote global CHAMPION models; PLATFORM_ADMIN can
+        r_mod_forbidden = await client.post(
+            "/v1/admin/models",
+            headers={**hdr_a, "Idempotency-Key": "mod-reg-bank-01"},
+            json={"name": "xgb_payer", "version": "2.0.0", "kind": "PAYER_APP"},
+        )
+        assert r_mod_forbidden.status_code == 403
+
+        hdr_plat = {"Authorization": f"Bearer {env['platform_admin']}"}
         r_mod = await client.post(
             "/v1/admin/models",
-            headers={**hdr_a, "Idempotency-Key": "mod-reg-0001"},
+            headers={**hdr_plat, "Idempotency-Key": "mod-reg-0001"},
             json={"name": "xgb_payer", "version": "2.0.0", "kind": "PAYER_APP"},
         )
         assert r_mod.status_code == 201
+        r_prom_forbidden = await client.post(
+            f"/v1/admin/models/{r_mod.json()['id']}:promote",
+            headers={**hdr_a, "Idempotency-Key": "mod-prom-bank-01"},
+        )
+        assert r_prom_forbidden.status_code == 403
         r_prom = await client.post(
             f"/v1/admin/models/{r_mod.json()['id']}:promote",
-            headers={**hdr_a, "Idempotency-Key": "mod-prom-0001"},
+            headers={**hdr_plat, "Idempotency-Key": "mod-prom-0001"},
         )
         assert r_prom.json()["status"] == "CHAMPION"
+
+        # Re-promoting an already CHAMPION model or external ONNX model without sha256 fails (409)
+        r_prom_again = await client.post(
+            f"/v1/admin/models/{r_mod.json()['id']}:promote",
+            headers={**hdr_plat, "Idempotency-Key": "mod-prom-0002"},
+        )
+        assert r_prom_again.status_code == 409
+
+        r_onnx_nosha = await client.post(
+            "/v1/admin/models",
+            headers={**hdr_plat, "Idempotency-Key": "mod-reg-onnx-nosha"},
+            json={
+                "name": "payer_onnx",
+                "version": "1.0.0",
+                "kind": "PAYER_APP",
+                "format": "ONNX",
+            },
+        )
+        assert r_onnx_nosha.status_code == 201
+        r_prom_nosha = await client.post(
+            f"/v1/admin/models/{r_onnx_nosha.json()['id']}:promote",
+            headers={**hdr_plat, "Idempotency-Key": "mod-prom-onnx-nosha"},
+        )
+        assert r_prom_nosha.status_code == 409
 
 
 async def test_policy_lifecycle_pagination_and_latency_t_pay_13() -> None:
@@ -502,7 +548,7 @@ async def test_policy_lifecycle_pagination_and_latency_t_pay_13() -> None:
         assert (
             await client.put(
                 "/v1/admin/policies/2026.12.v2",
-                headers=hdr_a,
+                headers={**hdr_a, "Idempotency-Key": "pol-upd-0002"},
                 json={"content": draft2},
             )
         ).status_code == 200

@@ -21,22 +21,24 @@ from prahari.ports.workers import EnqueueJobCmd
 async def test_postgres_skip_locked_concurrent_claim_and_outbox_relay() -> None:
     """Assert two concurrent workers never claim the same job via FOR UPDATE SKIP LOCKED."""
     worker_url = os.environ.get("WORKER_DATABASE_URL") or os.environ.get("TEST_DATABASE_URL")
-    if not worker_url:
+    admin_url = os.environ.get("TEST_DATABASE_URL") or worker_url
+    if not worker_url or not admin_url:
         pytest.skip("WORKER_DATABASE_URL required for worker queue integration test")
 
+    admin_engine = create_async_engine(admin_url)
     engine = create_async_engine(worker_url)
     repo = PostgresJobQueueRepository(engine)
     now = datetime(2026, 12, 4, 15, 0, tzinfo=UTC)
     tid = uuid4()
 
     try:
-        async with platform_tx(engine) as conn:
+        async with platform_tx(admin_engine) as conn:
             await conn.execute(
                 text(
                     "INSERT INTO prahari.tenants(id, code, name, kind, bank_code, created_at) "
-                    "VALUES (:id, :code, 'QueueBank', 'BANK', 'PRBQ', :now)"
+                    "VALUES (:id, :code, 'QueueBank', 'BANK', NULL, :now)"
                 ),
-                {"id": tid, "code": f"qb_{tid.hex[:6]}", "now": now},
+                {"id": tid, "code": f"QB_{tid.hex[-8:].upper()}", "now": now},
             )
             await conn.execute(
                 text(
@@ -74,3 +76,4 @@ async def test_postgres_skip_locked_concurrent_claim_and_outbox_relay() -> None:
         assert ids1.isdisjoint(ids2)
     finally:
         await engine.dispose()
+        await admin_engine.dispose()

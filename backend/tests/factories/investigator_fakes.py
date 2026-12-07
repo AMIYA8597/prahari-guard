@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from prahari.core.errors import NotFoundError
+from prahari.core.errors import ForbiddenError, NotFoundError
 from prahari.core.ids import new_id
 from prahari.core.timeutil import ensure_utc
 from prahari.domain.audit import (
@@ -276,6 +276,12 @@ class InMemoryInvestigatorRepository:
         if cur is None or cur.tenant_id != actor.tenant_id:
             msg = "AI draft not found"
             raise NotFoundError(msg)
+        if approve and (
+            cur.created_by == actor.actor_id
+            or (actor.user_id is not None and cur.created_by == f"user:{actor.user_id}")
+        ):
+            msg = "Maker-checker violation: draft creator cannot approve own AI draft"
+            raise ForbiddenError(msg)
         nxt = validate_draft_transition(cur.status, approve=approve)
         upd = AiDraftRecord(
             id=cur.id,
@@ -447,6 +453,23 @@ class InMemoryInvestigatorRepository:
         )
         self.ncrp_reports[rid] = rec
         return rec
+
+    async def list_drafts(self, *, tenant_id: UUID, case_id: UUID) -> list[AiDraftRecord] | None:
+        if (tenant_id, case_id) not in self.cases:
+            return None
+        rows = [d for d in self.drafts.values() if d.tenant_id == tenant_id and d.case_id == case_id]
+        rows.sort(key=lambda d: d.created_at, reverse=True)
+        return rows
+
+    async def list_str_reports(self, *, tenant_id: UUID, limit: int) -> list[StrReportRecord]:
+        rows = [r for r in self.str_reports.values() if r.tenant_id == tenant_id]
+        rows.sort(key=lambda r: r.created_at, reverse=True)
+        return rows[:limit]
+
+    async def list_ncrp_reports(self, *, tenant_id: UUID, limit: int) -> list[NcrpReportRecord]:
+        rows = [r for r in self.ncrp_reports.values() if r.tenant_id == tenant_id]
+        rows.sort(key=lambda r: r.created_at, reverse=True)
+        return rows[:limit]
 
     async def get_ncrp_report(
         self,

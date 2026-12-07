@@ -374,6 +374,7 @@ async def test_postgres_trace_repo_with_stub_engine() -> None:
             _Res([]),
             _Res([]),  # network_tx
             _Res([trace_row]),  # select trace
+            _Res([]),  # set_config app.tenant_id
             _Res([comp_row]),  # select complaint
             _Res([]),  # update trace RUNNING
             _Res([seed_txn]),  # seed credits

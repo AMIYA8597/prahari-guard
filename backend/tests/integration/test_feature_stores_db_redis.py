@@ -21,12 +21,19 @@ from prahari.domain.features import FEATURE_SCHEMA_FIELDS
 from prahari.ports.feature_store import FeatureReadQuery, PaymentAttemptEvent
 
 
+def _resolve_redis_url() -> str | None:
+    url = os.environ.get("TEST_REDIS_URL") or os.environ.get("REDIS_URL")
+    if not url and os.environ.get("PRAHARI_REQUIRE_LIVE_REDIS") == "1":
+        pytest.fail("PRAHARI_REQUIRE_LIVE_REDIS=1 but neither TEST_REDIS_URL nor REDIS_URL is set")
+    return url
+
+
 @pytest.mark.integration
 @pytest.mark.redis
 async def test_t_feat_03_differential_memory_postgres_redis() -> None:
     """T-FEAT-03: Memory, Redis Lua, and Postgres produce identical 1h/24h/7d features on random streams."""
     db_url = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
-    redis_url = os.environ.get("REDIS_URL")
+    redis_url = _resolve_redis_url()
     if not db_url or not redis_url:
         pytest.skip("TEST_DATABASE_URL and REDIS_URL required for differential integration test")
 
@@ -47,10 +54,10 @@ async def test_t_feat_03_differential_memory_postgres_redis() -> None:
         async with tenant_tx(engine, tenant_id) as conn:
             await conn.execute(
                 text(
-                    "INSERT INTO prahari.tenants(id, code, name, bank_code, status, created_at) "
-                    "VALUES (:id, :code, 'DiffBank', 'PRBD', 'ACTIVE', :now)"
+                    "INSERT INTO prahari.tenants(id, code, name, kind, bank_code, created_at) "
+                    "VALUES (:id, :code, 'DiffBank', 'BANK', NULL, :now)"
                 ),
-                {"id": tenant_id, "code": f"diff_{tenant_id.hex[:8]}", "now": now},
+                {"id": tenant_id, "code": f"DIFF_{tenant_id.hex[:8].upper()}", "now": now},
             )
             await conn.execute(
                 text(
@@ -66,8 +73,8 @@ async def test_t_feat_03_differential_memory_postgres_redis() -> None:
                     "INSERT INTO prahari.accounts(id, tenant_id, customer_id, account_number_enc, "
                     "account_bidx, ifsc, account_type, status, opened_at, declared_profile, "
                     "balance_paise, created_at, updated_at) "
-                    "VALUES (:aid, :tid, :cid, '\\x00', :abidx, 'PRBD0000001', 'SAVINGS', 'ACTIVE', "
-                    ":opened, '{}'::jsonb, 10000000, :now, :now)"
+                    "VALUES (:aid, :tid, :cid, '\\x00', :abidx, 'PRBD0000001', 'INDIVIDUAL', 'ACTIVE', "
+                    ":opened, CAST(:prof AS jsonb), 10000000, :now, :now)"
                 ),
                 {
                     "aid": payer_id,
@@ -75,6 +82,7 @@ async def test_t_feat_03_differential_memory_postgres_redis() -> None:
                     "cid": cust_id,
                     "abidx": b"\x99" * 32,
                     "opened": now - timedelta(days=90),
+                    "prof": '{"expected_monthly_credit_paise":100000,"occupation":"SELF"}',
                     "now": now,
                 },
             )
@@ -164,9 +172,9 @@ async def test_t_feat_03_differential_memory_postgres_redis() -> None:
 @pytest.mark.redis
 async def test_t_feat_05_live_redis_lua_full_schema_nulls() -> None:
     """T-FEAT-05: Execute actual features_v1.lua on Redis and verify all fs-1 keys + nulls."""
-    redis_url = os.environ.get("REDIS_URL")
+    redis_url = _resolve_redis_url()
     if not redis_url:
-        pytest.skip("REDIS_URL required for live Redis Lua test")
+        pytest.skip("REDIS_URL or TEST_REDIS_URL required for live Redis Lua test")
     redis = Redis.from_url(redis_url)
     store = RedisFeatureStore(redis)
     try:

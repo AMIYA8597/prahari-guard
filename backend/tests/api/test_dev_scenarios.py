@@ -88,7 +88,10 @@ async def test_dev_scenarios_route_and_prod_unmount() -> None:
         SUPABASE_JWT_SECRET=SecretStr(_HS_SECRET),
     )
     app_prod = create_app(prod_settings)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_prod), base_url="http://test") as pcli:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_prod),
+        base_url="https://api.prahari.example",
+    ) as pcli:
         assert (await pcli.post("/v1/dev/scenarios/digital_arrest:run", headers=hdr_admin)).status_code == 404
 
 

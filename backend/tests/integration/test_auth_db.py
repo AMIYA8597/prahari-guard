@@ -4,14 +4,18 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import insert, text
 
 from prahari.adapters.db import tables
 from prahari.adapters.db.engine import create_db_engine
-from prahari.adapters.db.repositories.auth_repo import PostgresAuthRepository, PostgresNonceStore
+from prahari.adapters.db.repositories.auth_repo import (
+    PostgresAuthRepository,
+    PostgresNonceStore,
+    PostgresTokenRevocationStore,
+)
 from prahari.adapters.db.repositories.idempotency_repo import PostgresIdempotencyStore
 from prahari.domain.enums import ApiClientStatus, Role
 from prahari.ports.auth import IdempotencyAcquireCmd
@@ -84,7 +88,7 @@ async def test_security_definer_auth_rpcs_and_stores(db_as: Any) -> None:
         repo = PostgresAuthRepository(engine)
         assert await repo.api_client_by_prefix("prk_test_unknown1") is None
         nonce_store = PostgresNonceStore(engine)
-        nonce_val = f"int-nonce-{det_uuid(910, 3)}"
+        nonce_val = f"int-nonce-{uuid4()}"
         assert await nonce_store.check_and_record(cid, nonce_val, now, 600) is True
         assert await nonce_store.check_and_record(cid, nonce_val, now, 600) is False
 
@@ -93,7 +97,7 @@ async def test_security_definer_auth_rpcs_and_stores(db_as: Any) -> None:
             IdempotencyAcquireCmd(
                 tenant_id=SEED_TENANT_PRBA,
                 principal_id="user:int",
-                key=f"int-idem-{det_uuid(910, 4)}",
+                key=f"int-idem-{uuid4()}",
                 method="POST",
                 path="/v1/admin/memberships",
                 request_hash=det_bytes(910, "ih"),
@@ -102,5 +106,17 @@ async def test_security_definer_auth_rpcs_and_stores(db_as: Any) -> None:
             )
         )
         assert res_acq.outcome == "ACQUIRED"
+
+        rev_store = PostgresTokenRevocationStore(engine)
+        tok_id = f"jti:{uuid4()}"
+        assert await rev_store.is_token_revoked(tok_id, now.timestamp()) is False
+        await rev_store.revoke_token(tok_id, (now + timedelta(minutes=10)).timestamp())
+        assert await rev_store.is_token_revoked(tok_id, now.timestamp()) is True
+        assert await rev_store.is_token_revoked(tok_id, (now + timedelta(minutes=20)).timestamp()) is False
+
+        await rev_store.revoke_user_sessions(uid, now.timestamp())
+        rev_before = await rev_store.user_revoked_before(uid)
+        assert rev_before is not None
+        assert rev_before == pytest.approx(now.timestamp(), abs=1.0)
     finally:
         await engine.dispose()

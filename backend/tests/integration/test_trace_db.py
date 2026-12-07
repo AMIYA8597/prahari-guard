@@ -34,17 +34,18 @@ async def test_cross_bank_trace_and_recommendation_rls() -> None:
     t_a, t_b = new_id(), new_id()
     cust_a, cust_b = new_id(), new_id()
     acct_b = new_id()
+    rrn = f"4339{int(t_b.hex[-8:], 16) % 100_000_000:08d}"
     now = datetime(2026, 12, 4, 15, 0, tzinfo=UTC)
 
     try:
         async with platform_tx(engine) as conn:
-            for tid, code, bc in ((t_a, f"ta_{t_a.hex[:6]}", "PRBA"), (t_b, f"tb_{t_b.hex[:6]}", "PRBB")):
+            for tid, code in ((t_a, f"TA_{t_a.hex[-8:].upper()}"), (t_b, f"TB_{t_b.hex[-8:].upper()}")):
                 await conn.execute(
                     text(
                         "INSERT INTO prahari.tenants(id, code, name, kind, bank_code, created_at) "
-                        "VALUES (:id, :code, :code, 'BANK', :bc, :now)"
+                        "VALUES (:id, :code, :code, 'BANK', NULL, :now)"
                     ),
-                    {"id": tid, "code": code, "bc": bc, "now": now},
+                    {"id": tid, "code": code, "now": now},
                 )
         async with tenant_tx(engine, t_a) as conn:
             await conn.execute(
@@ -74,7 +75,7 @@ async def test_cross_bank_trace_and_recommendation_rls() -> None:
                     "account_bidx, ifsc, account_type, status, opened_at, declared_profile, "
                     "balance_paise, created_at, updated_at) "
                     "VALUES (:aid, :tid, :cid, '\\x00', :bidx, 'PRBB0000001', 'INDIVIDUAL', 'ACTIVE', "
-                    ":opened, '{}'::jsonb, 400000, :now, :now)"
+                    ":opened, CAST(:prof AS jsonb), 400000, :now, :now)"
                 ),
                 {
                     "aid": acct_b,
@@ -82,6 +83,7 @@ async def test_cross_bank_trace_and_recommendation_rls() -> None:
                     "cid": cust_b,
                     "bidx": b"\x33" * 32,
                     "opened": now - timedelta(days=10),
+                    "prof": '{"expected_monthly_credit_paise":100000,"occupation":"SELF"}',
                     "now": now,
                 },
             )
@@ -89,13 +91,14 @@ async def test_cross_bank_trace_and_recommendation_rls() -> None:
                 text(
                     "INSERT INTO prahari.transactions(id, tenant_id, occurred_at, txn_ref, rrn, rail, "
                     "direction, account_id, amount_paise, status, created_at) "
-                    "VALUES (:txid, :tid, :occ, 'TX-B10', 'RRN-B10-1', 'UPI', 'CREDIT', "
+                    "VALUES (:txid, :tid, :occ, 'TX-B10', :rrn, 'UPI', 'CREDIT', "
                     ":aid, 400000, 'COMPLETED', :now)"
                 ),
                 {
                     "txid": new_id(),
                     "tid": t_b,
                     "occ": now - timedelta(minutes=10),
+                    "rrn": rrn,
                     "aid": acct_b,
                     "now": now,
                 },
@@ -109,7 +112,7 @@ async def test_cross_bank_trace_and_recommendation_rls() -> None:
                 customer_ref="C-VA",
                 reported_at=now,
                 total_amount_paise=400_000,
-                txn_rrns=("RRN-B10-1",),
+                txn_rrns=(rrn,),
                 narrative=None,
                 strategy=TraceStrategy.HAIRCUT,
                 now=now,

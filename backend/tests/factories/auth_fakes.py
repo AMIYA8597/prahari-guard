@@ -21,6 +21,7 @@ from prahari.ports.auth import (
     IdempotencyAcquireCmd,
     IdempotencyLookupResult,
     MembershipRecord,
+    TenantSummaryRecord,
     UpsertMembershipCmd,
 )
 
@@ -175,6 +176,24 @@ class FakeAuthRepository:
 
     async def upsert_membership(self, cmd: UpsertMembershipCmd) -> None:
         self.memberships[(cmd.tenant_id, cmd.user_id, cmd.role)] = (cmd.display_name, cmd.active)
+
+    async def list_tenants(self, *, tenant_id: UUID | None = None) -> list[TenantSummaryRecord]:
+        items: list[TenantSummaryRecord] = []
+        for tid, (code, kind) in sorted(self.tenant_meta.items(), key=lambda kv: kv[1][0]):
+            if tenant_id is not None and tid != tenant_id:
+                continue
+            bank_code = code if kind is TenantKind.BANK else None
+            items.append(
+                TenantSummaryRecord(
+                    id=tid,
+                    code=code,
+                    name=f"{code} (Synthetic)",
+                    kind=kind,
+                    bank_code=bank_code,
+                    demo_mode=True,
+                )
+            )
+        return items
 
 
 class FakeNonceStore:

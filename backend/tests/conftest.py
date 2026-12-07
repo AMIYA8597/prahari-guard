@@ -30,6 +30,7 @@ def make_test_settings(**overrides: Any) -> Settings:
         "CURSOR_SIGNING_KEY": SecretStr(_b64_key(7)),
         "TICK_SECRET": SecretStr(_b64_key(8)),
         "METRICS_TOKEN": SecretStr("test_metrics_token_value_1234"),
+        "ALLOW_ENV_KEYS_IN_PROD": True,
         "MAX_BODY_BYTES": 1048576,
         "MAX_BATCH_BODY_BYTES": 5242880,
     }

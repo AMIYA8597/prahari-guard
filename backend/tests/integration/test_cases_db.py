@@ -15,15 +15,13 @@ from prahari.adapters.db.uow import platform_tx, tenant_tx
 from prahari.domain.features import MuleFeatureVector
 from prahari.domain.scoring import ModelScoreResult
 from prahari.ports.cases import UpsertMuleEvalCmd
+from tests.conftest import make_test_settings
 
 
 @pytest.mark.integration
 async def test_cases_and_alerts_rls_roundtrip() -> None:
     """Verify mule evaluation, alert dedupe, case creation, and cross-tenant isolation in Postgres."""
-    db_url = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
-    if not db_url:
-        pytest.skip("TEST_DATABASE_URL required for B8 integration test")
-
+    db_url = os.environ.get("DATABASE_URL") or make_test_settings().DATABASE_URL.get_secret_value()
     engine = create_async_engine(db_url)
     repo = PostgresCasesRepository(engine, cursor_signing_key=b"c" * 32)
     t_a = uuid4()
@@ -34,13 +32,13 @@ async def test_cases_and_alerts_rls_roundtrip() -> None:
 
     try:
         async with platform_tx(engine) as conn:
-            for tid, code, bcode in ((t_a, f"ca_{t_a.hex[:6]}", "PRBA"), (t_b, f"cb_{t_b.hex[:6]}", "PRBB")):
+            for tid, code in ((t_a, f"CA_{t_a.hex[-8:].upper()}"), (t_b, f"CB_{t_b.hex[-8:].upper()}")):
                 await conn.execute(
                     text(
                         "INSERT INTO prahari.tenants(id, code, name, kind, bank_code, created_at) "
-                        "VALUES (:id, :code, :code, 'BANK', :bcode, :now)"
+                        "VALUES (:id, :code, :code, 'BANK', NULL, :now)"
                     ),
-                    {"id": tid, "code": code, "bcode": bcode, "now": now},
+                    {"id": tid, "code": code, "now": now},
                 )
         async with tenant_tx(engine, t_a) as conn:
             await conn.execute(
@@ -59,7 +57,7 @@ async def test_cases_and_alerts_rls_roundtrip() -> None:
                     "account_bidx, ifsc, account_type, status, opened_at, declared_profile, "
                     "balance_paise, created_at, updated_at) "
                     "VALUES (:aid, :tid, :cid, '\\x00', :bidx, 'PRBA0000001', 'INDIVIDUAL', 'ACTIVE', "
-                    ":opened, '{}'::jsonb, 1000000, :now, :now)"
+                    ":opened, CAST(:prof AS jsonb), 1000000, :now, :now)"
                 ),
                 {
                     "aid": acct_id,
@@ -67,6 +65,7 @@ async def test_cases_and_alerts_rls_roundtrip() -> None:
                     "cid": cust_id,
                     "bidx": b"\x22" * 32,
                     "opened": now - timedelta(days=5),
+                    "prof": '{"expected_monthly_credit_paise":100000,"occupation":"SELF"}',
                     "now": now,
                 },
             )

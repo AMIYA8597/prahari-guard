@@ -255,6 +255,21 @@ class InMemoryTraceRepository:
             return None
         return tr
 
+    async def list_traces(
+        self,
+        *,
+        tenant_id: UUID,
+        status: TraceStatus | None,
+        limit: int,
+    ) -> list[TraceRecord]:
+        rows = [
+            tr
+            for tr in self.traces.values()
+            if tr.requested_by_tenant_id == tenant_id and (status is None or tr.status is status)
+        ]
+        rows.sort(key=lambda tr: tr.id, reverse=True)
+        return rows[:limit]
+
     async def list_recommendations(
         self,
         *,

@@ -25,9 +25,11 @@ from prahari.adapters.notify.webhook import (
 from prahari.core.clock import MutableClock
 from prahari.core.ids import new_id
 from prahari.domain.enums import JobStatus
+from prahari.main import create_app
 from prahari.ports.workers import EnqueueJobCmd, JobRecord
 from prahari.workers.handlers.builtin import WorkerDeps, build_default_handlers
 from prahari.workers.runner import WorkerRuntime, compute_backoff_seconds
+from tests.conftest import make_test_settings
 from tests.factories.workers_fakes import InMemoryJobQueueRepository
 
 
@@ -396,3 +398,43 @@ async def test_postgres_job_queue_repo_with_stub_engine() -> None:
     )
     assert await pg_repo.sweep_due_payments(now=now) == 1
     assert await pg_repo.queue_depth() == 3
+
+
+async def test_inprocess_worker_lifespan_starts_processes_and_shuts_down() -> None:
+    """Verify RUN_INPROCESS_WORKER=True starts background loop on lifespan startup and cancels cleanly."""
+    now = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+    clock = MutableClock(now)
+    job_repo = InMemoryJobQueueRepository()
+    jid = new_id()
+    await job_repo.enqueue_job(
+        EnqueueJobCmd(
+            id=jid,
+            tenant_id=uuid4(),
+            kind="payment.decided.audit",
+            payload={"ok": True},
+            run_at=now,
+            created_at=now,
+        )
+    )
+    runtime = WorkerRuntime(
+        repo=job_repo,
+        clock=clock,
+        handlers=build_default_handlers(WorkerDeps(clock=clock)),
+        worker_id="inprocess-test",
+    )
+    cfg = make_test_settings(RUN_INPROCESS_WORKER=True, WORKER_POLL_INTERVAL_MS=100)
+    app = create_app(cfg)
+    app.state.clock = clock
+    app.state.worker_runtime = runtime
+
+    async with app.router.lifespan_context(app):
+        worker_task = getattr(app.state, "inprocess_worker_task", None)
+        assert worker_task is not None
+        assert not worker_task.done()
+        for _ in range(25):
+            if job_repo.jobs[jid].status is JobStatus.SUCCEEDED:
+                break
+            await asyncio.sleep(0.02)
+        assert job_repo.jobs[jid].status is JobStatus.SUCCEEDED
+
+    assert worker_task.done()

@@ -26,7 +26,7 @@ class PaymentScoringUser(HttpUser):
             "txn_ref": f"LOAD-{uuid4().hex[:16]}",
             "rail": "UPI",
             "initiated_at": "2026-12-04T10:15:00+05:30",
-            "payer": {"account_ref": "ACC-PRBA-000001", "customer_ref": "CIF-PRBA-000001"},
+            "payer": {"account_ref": "PRBA0000001:100000001", "customer_ref": "CIF-PRBA-000001"},
             "payee": {
                 "kind": "VPA",
                 "vpa": "merchant.demo@prbb",

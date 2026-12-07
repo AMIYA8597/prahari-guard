@@ -16,15 +16,13 @@ from prahari.adapters.db.uow import platform_tx, tenant_tx
 from prahari.core.ids import new_id
 from prahari.domain.enums import ActorType, ConsortiumLinkType, ConsortiumSignal, IdentifierType
 from prahari.ports.consortium import ConsortiumActor, LinkInput, ShareSignalCmd
+from tests.conftest import make_test_settings
 
 
 @pytest.mark.integration
 async def test_consortium_rls_and_security_definer_lookup_t_db_08() -> None:
     """T-DB-08: hub tables hidden in tenant scope; prahari.consortium_lookup returns requested ids only."""
-    db_url = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
-    if not db_url:
-        pytest.skip("TEST_DATABASE_URL required for B11 integration test")
-
+    db_url = os.environ.get("DATABASE_URL") or make_test_settings().DATABASE_URL.get_secret_value()
     engine = create_async_engine(db_url)
     repo = PostgresConsortiumRepository(engine)
     tid_a = new_id()
@@ -36,9 +34,9 @@ async def test_consortium_rls_and_security_definer_lookup_t_db_08() -> None:
             await conn.execute(
                 text(
                     "INSERT INTO prahari.tenants(id, code, name, kind, bank_code, created_at) "
-                    "VALUES (:id, :c, :c, 'BANK', 'PRBA', :now)"
+                    "VALUES (:id, :c, :c, 'BANK', NULL, :now)"
                 ),
-                {"id": tid_a, "c": f"ta_{tid_a.hex[:6]}", "now": now},
+                {"id": tid_a, "c": f"TA_{tid_a.hex[-8:].upper()}", "now": now},
             )
 
         await repo.share_signal(

@@ -37,16 +37,16 @@ async def test_postgres_holds_rls_concurrency_and_sweeper(integration_db_url: st
 
     try:
         async with engine.begin() as conn:
-            for tid, code, bc in [
-                (t_a, f"H{str(t_a)[:6]}".upper(), "PRHX"),
-                (t_b, f"H{str(t_b)[:6]}".upper(), "PRHY"),
+            for tid, code in [
+                (t_a, f"HA_{t_a.hex[-8:].upper()}"),
+                (t_b, f"HB_{t_b.hex[-8:].upper()}"),
             ]:
                 await conn.execute(
                     text(
                         "INSERT INTO prahari.tenants(id, code, name, kind, bank_code, created_at) "
-                        "VALUES (:id, :code, :code, 'BANK', :bcode, :now)"
+                        "VALUES (:id, :code, :code, 'BANK', NULL, :now)"
                     ),
-                    {"id": tid, "code": code, "bcode": bc, "now": now},
+                    {"id": tid, "code": code, "now": now},
                 )
         async with tenant_tx(engine, t_a) as conn:
             await conn.execute(
@@ -65,8 +65,7 @@ async def test_postgres_holds_rls_concurrency_and_sweeper(integration_db_url: st
                     "account_bidx, ifsc, account_type, status, opened_at, declared_profile, "
                     "balance_paise, created_at, updated_at) "
                     "VALUES (:aid, :tid, :cid, :enc, :bidx, 'PRHX0000001', 'INDIVIDUAL', 'ACTIVE', "
-                    ':opened, \'{"expected_monthly_credit_paise":100000,"occupation":"SELF"}\'::jsonb, '
-                    "500000, :now, :now)"
+                    ":opened, CAST(:prof AS jsonb), 500000, :now, :now)"
                 ),
                 {
                     "aid": acct_id,
@@ -75,6 +74,7 @@ async def test_postgres_holds_rls_concurrency_and_sweeper(integration_db_url: st
                     "enc": keyring.encrypt("998877664321"),
                     "bidx": b"\x22" * 32,
                     "opened": now - timedelta(days=30),
+                    "prof": '{"expected_monthly_credit_paise":100000,"occupation":"SELF"}',
                     "now": now,
                 },
             )

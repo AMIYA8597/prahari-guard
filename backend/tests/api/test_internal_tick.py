@@ -17,6 +17,7 @@ from prahari.settings import Settings
 from prahari.workers.handlers.builtin import WorkerDeps, build_default_handlers
 from prahari.workers.runner import WorkerRuntime
 from tests.conftest import make_test_settings
+from tests.factories.auth_fakes import FakeNonceStore
 from tests.factories.payments_fakes import InMemoryPaymentsRepository
 from tests.factories.workers_fakes import InMemoryJobQueueRepository
 
@@ -43,6 +44,7 @@ async def test_internal_tick_hmac_auth_and_sweeper_effective_at() -> None:
         handlers=build_default_handlers(WorkerDeps(clock=clock)),
     )
     app.state.clock = clock
+    app.state.nonce_store = FakeNonceStore()
     app.state.payments_repo = pay_repo
     app.state.job_queue_repo = job_repo
     app.state.worker_runtime = runtime
@@ -102,12 +104,14 @@ async def test_internal_tick_hmac_auth_and_sweeper_effective_at() -> None:
 
         # Advance 75m (15m late sweeper) and trigger signed tick
         clock.advance(timedelta(minutes=75))
-        r_ok = await client.post(
-            "/internal/jobs/tick",
-            headers=_tick_headers(settings, int(clock.now().timestamp()), use_raw=False),
-        )
+        tick_hdrs = _tick_headers(settings, int(clock.now().timestamp()), use_raw=False)
+        r_ok = await client.post("/internal/jobs/tick", headers=tick_hdrs)
         assert r_ok.status_code == 200
         assert r_ok.json()["payments_swept"] == 1
+
+        # Replaying the exact same signed tick within skew window must be rejected (401)
+        r_replay = await client.post("/internal/jobs/tick", headers=tick_hdrs)
+        assert r_replay.status_code == 401
 
     updated = pay_repo.decisions[(tenant_id, dec_id)]
     assert updated.state is PaymentState.APPROVED

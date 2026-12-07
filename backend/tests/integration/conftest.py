@@ -19,9 +19,14 @@ ALLOWED_ROLES = frozenset({"postgres", "prahari_api", "prahari_worker", "prahari
 
 
 @pytest.fixture
-async def pg_engine() -> AsyncIterator[AsyncEngine]:
-    url = os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
-    engine = create_async_engine(url, pool_pre_ping=True)
+def integration_db_url() -> str:
+    """Return the integration test Postgres DSN."""
+    return os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
+
+
+@pytest.fixture
+async def pg_engine(integration_db_url: str) -> AsyncIterator[AsyncEngine]:
+    engine = create_async_engine(integration_db_url, pool_pre_ping=True)
     try:
         yield engine
     finally:
