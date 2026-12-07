@@ -1,0 +1,17 @@
+.git/
+.gitignore
+.vscode/
+node_modules/
+.next/
+out/
+coverage/
+playwright-report/
+test-results/
+e2e/
+tests/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+*.log
+npm-debug.log*

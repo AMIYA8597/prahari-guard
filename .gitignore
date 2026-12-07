@@ -32,9 +32,24 @@ supabase/.branches/
 # Large data & ML artifacts
 data/
 *.parquet
+ai/data/raw/
+ai/data/interim/
+ai/data/processed/
+ai/data/synthetic/
+ai/data/external/
+ai/artifacts/models/
+ai/artifacts/calibrators/
+ai/artifacts/encoders/
+mlruns/
 
 # Node / Web
 node_modules/
+web/.next/
+web/out/
+web/next-env.d.ts
+web/tsconfig.tsbuildinfo
+web/playwright-report/
+web/test-results/
 
 # OS files
 .DS_Store
