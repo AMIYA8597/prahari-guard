@@ -5,6 +5,14 @@ on:
     branches: [main]
   push:
     branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   quality:
@@ -27,16 +35,18 @@ jobs:
       - name: Format check
         run: uv run poe fmt-check
 
-      - name: Lint
-        run: uv run poe lint
+      - name: Lint source, tests, and scripts
+        run: |
+          uv run poe lint
+          uv run ruff check scripts
 
-      - name: Type check
+      - name: Type check (strict)
         run: uv run poe type
 
       - name: Security scan (bandit + pip-audit)
         run: uv run poe sec
 
-      - name: Unit and property tests with coverage gates
+      - name: Unit, security, and property tests with coverage gates
         run: uv run poe cov
 
       - name: Verify exported OpenAPI schema has no unreviewed drift
@@ -44,12 +54,104 @@ jobs:
           uv run poe openapi
           git diff --exit-code ../docs/openapi.json
 
-      - name: Upload coverage report artifact
+      - name: Generate CycloneDX SBOM
+        working-directory: .
+        run: python3 scripts/generate_sbom.py sbom.cdx.json
+
+      - name: Upload coverage and SBOM artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-xml
-          path: backend/coverage.xml
+          name: backend-quality-artifacts
+          path: |
+            backend/coverage.xml
+            sbom.cdx.json
+          if-no-files-found: ignore
+
+  ai-security:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install AI dependencies
+        run: uv sync --frozen
+
+      - name: Format check AI codebase
+        run: uv run ruff format --check .
+
+      - name: Lint AI codebase
+        run: uv run ruff check .
+
+      - name: Type check AI codebase
+        run: uv run mypy .
+
+      - name: Bandit SAST on AI package (zero pickle.load / unsafe patterns)
+        run: uv run bandit -r . -x ./.venv,./tests -q
+
+      - name: Audit AI environment packages (pip-audit)
+        run: uv run pip-audit --skip-editable
+
+      - name: Run AI unit, leakage, and adversarial security tests
+        run: uv run pytest
+
+  web-security:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv (for Playwright E2E backend harness)
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync backend harness dependencies
+        working-directory: backend
+        run: uv sync --frozen
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Audit production dependencies (block High/Critical runtime CVEs)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Typecheck, ESLint, and Vitest security tests
+        run: npm run check
+
+      - name: Next.js production build
+        run: npm run build
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright browser E2E suite
+        run: npm run test:e2e
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-playwright-report
+          path: web/playwright-report
           if-no-files-found: ignore
 
   docker:
@@ -58,11 +160,91 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build backend container image
-        run: docker build -t prahari-backend:ci backend
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Validate Compose configuration
+        run: docker compose --profile app config --quiet
+
+      - name: Build backend and web container images
+        run: |
+          docker build -t prahari-backend:ci backend
+          docker build -t prahari-web:ci web
+
+      - name: Boot Postgres & Redis containers and apply standalone migrations
+        env:
+          CI_PG_ADMIN: postgres  # pragma: allowlist secret
+        run: |
+          docker compose --profile app up -d postgres redis
+          for i in $(seq 1 30); do
+            if docker exec prahari-postgres pg_isready -U postgres -d postgres >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          uv --directory backend sync --frozen
+          uv --directory backend run python - <<'PY'
+          import pathlib, secrets, subprocess
+          keys_out = subprocess.check_output(["python", "scripts/gen_keys.py"], cwd="backend", text=True)
+          vals = dict(line.split("=", 1) for line in keys_out.strip().splitlines() if "=" in line)
+          jwt_sig = secrets.token_urlsafe(32)
+          api_pw = vals["PRAHARI_API_DB_PASSWORD"]
+          wrk_pw = vals["PRAHARI_WORKER_DB_PASSWORD"]
+          lines = [
+              "ENV=test",
+              "LOG_LEVEL=INFO",
+              "PUBLIC_BASE_URL=http://127.0.0.1:8000",
+              "CORS_ALLOWED_ORIGINS=http://127.0.0.1:3000,http://localhost:3000",
+              "REDIS_URL=redis://redis:6379/0",
+              "FEATURE_STORE_IMPL=resilient",
+              "SUPABASE_URL=http://127.0.0.1:54321",
+              f"SUPABASE_JWT_SECRET={jwt_sig}",
+              f"DATABASE_URL=postgresql+asyncpg://prahari_api:{api_pw}@postgres:5432/postgres",
+              f"WORKER_DATABASE_URL=postgresql+asyncpg://prahari_worker:{wrk_pw}@postgres:5432/postgres",
+              keys_out.strip(),
+          ]
+          pathlib.Path("backend/.env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
+          set -a && source backend/.env && set +a
+          export TEST_DATABASE_URL="postgresql+asyncpg://${CI_PG_ADMIN}:${CI_PG_ADMIN}@127.0.0.1:54322/postgres"
+          uv --directory backend run python scripts/apply_migrations_standalone.py
+          uv --directory backend run python scripts/set_db_role_passwords.py
+
+      - name: Start API, worker, and web containers and verify healthchecks
+        run: |
+          docker compose --profile app up -d --build api worker web
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8000/health/live >/dev/null 2>&1 && curl -fsS http://127.0.0.1:8000/health/ready >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8000/health/live
+          curl -fsS http://127.0.0.1:8000/health/ready
+          status_code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/api/auth/session)
+          test "$status_code" -lt 500
+          docker compose --profile app ps --status running --services | grep -qx worker
+
+      - name: Tear down compose stack
+        if: always()
+        run: |
+          rm -f backend/.env
+          docker compose --profile app down -v
 
   integration:
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -92,11 +274,90 @@ jobs:
           supabase db reset
           uv --directory backend run python scripts/set_db_role_passwords.py
 
-      - name: Run integration and API tests
+      - name: Run integration, live Redis, API, and E2E suites
         working-directory: backend
         env:
           TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:54322/postgres  # pragma: allowlist secret
-        run: uv run poe test-int
+          REDIS_URL: redis://127.0.0.1:6379/0
+          TEST_REDIS_URL: redis://127.0.0.1:6379/0
+          PRAHARI_REQUIRE_LIVE_REDIS: "1"
+        run: uv run pytest -m "integration or api or redis or e2e" -v
+
+  dast-baseline:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_pg_password  # pragma: allowlist secret
+          POSTGRES_DB: postgres
+        ports:
+          - 54322:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies & migrate Postgres
+        env:
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:ci_pg_password@127.0.0.1:54322/postgres  # pragma: allowlist secret
+          PRAHARI_API_DB_PASSWORD: ci_only_api_password  # pragma: allowlist secret
+          PRAHARI_WORKER_DB_PASSWORD: ci_only_worker_password  # pragma: allowlist secret
+        run: |
+          uv --directory backend sync --frozen
+          uv --directory backend run python scripts/apply_migrations_standalone.py
+          uv --directory backend run python scripts/set_db_role_passwords.py
+
+      - name: Start API server for ZAP DAST baseline
+        run: |
+          uv --directory backend run python - <<'PY'
+          import pathlib, secrets, subprocess
+          keys_out = subprocess.check_output(["python", "scripts/gen_keys.py"], cwd="backend", text=True)
+          jwt_sig = secrets.token_urlsafe(32)
+          api_pw = "ci_only_api_password"
+          wrk_pw = "ci_only_worker_password"
+          lines = [
+              "ENV=test",
+              "PUBLIC_BASE_URL=http://127.0.0.1:8000",
+              f"DATABASE_URL=postgresql+asyncpg://prahari_api:{api_pw}@127.0.0.1:54322/postgres",
+              f"WORKER_DATABASE_URL=postgresql+asyncpg://prahari_worker:{wrk_pw}@127.0.0.1:54322/postgres",
+              "REDIS_URL=redis://127.0.0.1:6379/0",
+              "SUPABASE_URL=http://127.0.0.1:54321",
+              f"SUPABASE_JWT_SECRET={jwt_sig}",
+              keys_out.strip(),
+          ]
+          pathlib.Path("/tmp/prahari-dast.env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
+          set -a && source /tmp/prahari-dast.env && set +a
+          uv --directory backend run uvicorn prahari.main:create_app --factory --host 127.0.0.1 --port 8000 --no-server-header >/tmp/api.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health/live >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Run OWASP ZAP baseline scan (non-destructive)
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: "http://127.0.0.1:8000/openapi.json"
+          cmd_options: "-m 3 -I"
+          fail_action: true
+          allow_issue_writing: false
 
   secrets:
     runs-on: ubuntu-latest
@@ -105,6 +366,16 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Scan secrets baseline check (detect-secrets)
+        run: |
+          uv --directory backend sync --frozen
+          git ls-files -z | xargs -0 backend/.venv/bin/detect-secrets-hook --baseline .secrets.baseline
 
       - name: Run Gitleaks
         uses: gitleaks/gitleaks-action@v2

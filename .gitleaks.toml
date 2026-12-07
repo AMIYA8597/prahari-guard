@@ -1,0 +1,21 @@
+title = "PRAHARI Gitleaks Security Policy"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Allowlist detect-secrets SHA-1 baseline metadata hashes"
+paths = [
+  '''^\.secrets\.baseline$''',
+]
+
+[[allowlists]]
+description = "Allowlist non-secret synthetic idempotency_key literals in consortium API test"
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''^backend/tests/api/test_consortium\.py$''',
+]
+regexes = [
+  '''idempotency_key\s*=\s*["'][A-Za-z0-9\-_]+["']''',
+]
