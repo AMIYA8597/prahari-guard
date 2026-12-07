@@ -20,6 +20,8 @@ from prahari.domain.enums import ActorType, JobStatus, PaymentState
 from prahari.domain.payments import PaymentEvent, PaymentTransitionInput, apply_payment_transition
 from prahari.ports.workers import EnqueueJobCmd, JobRecord
 
+_JOBS_DEDUPE_WHERE = text("dedupe_key is not null and status in ('QUEUED','RUNNING')")
+
 
 def _row_to_job(row: Any) -> JobRecord:
     return JobRecord(
@@ -67,7 +69,10 @@ class PostgresJobQueueRepository:
             finished_at=None,
         )
         if cmd.dedupe_key is not None:
-            stmt = stmt.on_conflict_do_nothing(index_elements=[tables.jobs.c.dedupe_key])
+            stmt = stmt.on_conflict_do_nothing(
+                index_elements=[tables.jobs.c.dedupe_key],
+                index_where=_JOBS_DEDUPE_WHERE,
+            )
         ret_stmt = stmt.returning(tables.jobs.c.id)
 
         async with platform_tx(self._engine) as conn:
@@ -213,7 +218,10 @@ class PostgresJobQueueRepository:
                             created_at=now,
                             finished_at=None,
                         )
-                        .on_conflict_do_nothing(index_elements=[tables.jobs.c.dedupe_key])
+                        .on_conflict_do_nothing(
+                            index_elements=[tables.jobs.c.dedupe_key],
+                            index_where=_JOBS_DEDUPE_WHERE,
+                        )
                     )
                     await conn.execute(stmt)
                 published_ids.append(ev.id)

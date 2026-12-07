@@ -350,6 +350,30 @@ class PostgresInvestigatorRepository:
             )
             return _row_to_draft(row)
 
+    async def list_drafts(self, *, tenant_id: UUID, case_id: UUID) -> list[AiDraftRecord] | None:
+        async with tenant_tx(self._engine, tenant_id) as conn:
+            case_row = (
+                await conn.execute(
+                    select(tables.cases.c.id).where(
+                        tables.cases.c.tenant_id == tenant_id,
+                        tables.cases.c.id == case_id,
+                    )
+                )
+            ).first()
+            if case_row is None:
+                return None
+            rows = (
+                await conn.execute(
+                    select(tables.ai_drafts)
+                    .where(
+                        tables.ai_drafts.c.tenant_id == tenant_id,
+                        tables.ai_drafts.c.case_id == case_id,
+                    )
+                    .order_by(tables.ai_drafts.c.created_at.desc())
+                )
+            ).all()
+            return [_row_to_draft(r) for r in rows]
+
     async def review_draft(
         self,
         *,
@@ -372,6 +396,12 @@ class PostgresInvestigatorRepository:
             if cur is None:
                 msg = "AI draft not found"
                 raise NotFoundError(msg)
+            if approve and (
+                cur.created_by == actor.actor_id
+                or (actor.user_id is not None and cur.created_by == f"user:{actor.user_id}")
+            ):
+                msg = "Maker-checker violation: draft creator cannot approve own AI draft"
+                raise ForbiddenError(msg)
             next_status = validate_draft_transition(DraftStatus(cur.status), approve=approve)
             upd = (
                 await conn.execute(
@@ -549,6 +579,18 @@ class PostgresInvestigatorRepository:
             ).first()
             return _row_to_str(row) if row is not None else None
 
+    async def list_str_reports(self, *, tenant_id: UUID, limit: int) -> list[StrReportRecord]:
+        async with tenant_tx(self._engine, tenant_id) as conn:
+            rows = (
+                await conn.execute(
+                    select(tables.str_reports)
+                    .where(tables.str_reports.c.tenant_id == tenant_id)
+                    .order_by(tables.str_reports.c.created_at.desc())
+                    .limit(limit)
+                )
+            ).all()
+            return [_row_to_str(r) for r in rows]
+
     async def create_ncrp_report(
         self,
         *,
@@ -635,6 +677,18 @@ class PostgresInvestigatorRepository:
                 )
             ).first()
             return _row_to_ncrp(row) if row is not None else None
+
+    async def list_ncrp_reports(self, *, tenant_id: UUID, limit: int) -> list[NcrpReportRecord]:
+        async with tenant_tx(self._engine, tenant_id) as conn:
+            rows = (
+                await conn.execute(
+                    select(tables.ncrp_reports)
+                    .where(tables.ncrp_reports.c.tenant_id == tenant_id)
+                    .order_by(tables.ncrp_reports.c.created_at.desc())
+                    .limit(limit)
+                )
+            ).all()
+            return [_row_to_ncrp(r) for r in rows]
 
     async def list_audit_log(
         self,

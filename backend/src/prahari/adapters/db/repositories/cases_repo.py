@@ -36,12 +36,14 @@ from prahari.domain.enums import (
 )
 from prahari.domain.features.schema import MuleFeatureVector
 from prahari.ports.cases import (
+    AccountDirectoryRecord,
     AlertRecord,
     CaseActor,
     CaseEventRecord,
     CaseNoteRecord,
     CaseRecord,
     CloseCaseCmd,
+    CreateCaseCmd,
     MuleProfileRecord,
     UpsertMuleEvalCmd,
 )
@@ -408,6 +410,188 @@ class PostgresCasesRepository:
                 ),
             )
             return _row_to_alert(row)
+
+    async def get_alert(self, *, tenant_id: UUID, alert_id: UUID) -> AlertRecord | None:
+        async with tenant_tx(self._engine, tenant_id) as conn:
+            row = (
+                await conn.execute(
+                    select(tables.alerts).where(
+                        tables.alerts.c.tenant_id == tenant_id,
+                        tables.alerts.c.id == alert_id,
+                    )
+                )
+            ).first()
+        return _row_to_alert(row) if row is not None else None
+
+    async def list_accounts(
+        self,
+        *,
+        tenant_id: UUID,
+        limit: int,
+        cursor: str | None,
+    ) -> Page[AccountDirectoryRecord]:
+        join_src = tables.accounts.outerjoin(
+            tables.mule_scores,
+            (tables.mule_scores.c.tenant_id == tables.accounts.c.tenant_id)
+            & (tables.mule_scores.c.account_id == tables.accounts.c.id),
+        )
+        stmt = (
+            select(
+                tables.accounts.c.id,
+                tables.accounts.c.tenant_id,
+                tables.accounts.c.ifsc,
+                tables.accounts.c.account_type,
+                tables.accounts.c.status,
+                tables.accounts.c.opened_at,
+                tables.accounts.c.balance_paise,
+                tables.mule_scores.c.score.label("mule_score"),
+                tables.mule_scores.c.model.label("mule_model"),
+                tables.mule_scores.c.top_reasons.label("top_reasons"),
+            )
+            .select_from(join_src)
+            .where(tables.accounts.c.tenant_id == tenant_id)
+        )
+        if cursor is not None:
+            pos_t, pos_id = decode_cursor(cursor, self._cursor_key)
+            stmt = stmt.where(
+                tuple_(tables.accounts.c.opened_at, tables.accounts.c.id) < tuple_(pos_t, pos_id)
+            )
+        stmt = stmt.order_by(tables.accounts.c.opened_at.desc(), tables.accounts.c.id.desc()).limit(limit + 1)
+        async with tenant_tx(self._engine, tenant_id) as conn:
+            rows = list((await conn.execute(stmt)).all())
+        has_more = len(rows) > limit
+        items = [
+            AccountDirectoryRecord(
+                tenant_id=r.tenant_id,
+                id=r.id,
+                ifsc=str(r.ifsc),
+                account_type=str(r.account_type),
+                status=str(r.status),
+                opened_at=r.opened_at,
+                balance_paise=int(r.balance_paise),
+                mule_score=float(r.mule_score) if r.mule_score is not None else None,
+                mule_model=str(r.mule_model) if r.mule_model is not None else None,
+                top_reasons=tuple(r.top_reasons or ()),
+            )
+            for r in rows[:limit]
+        ]
+        nxt = (
+            encode_cursor(items[-1].opened_at, items[-1].id, self._cursor_key) if has_more and items else None
+        )
+        return Page(items=items, next_cursor=nxt, has_more=has_more)
+
+    async def create_case(self, cmd: CreateCaseCmd) -> CaseRecord:
+        actor = cmd.actor
+        async with tenant_tx(self._engine, actor.tenant_id) as conn:
+            subject_account_id = cmd.subject_account_id
+            if cmd.alert_id is not None:
+                alert_row = (
+                    await conn.execute(
+                        select(tables.alerts).where(
+                            tables.alerts.c.tenant_id == actor.tenant_id,
+                            tables.alerts.c.id == cmd.alert_id,
+                        )
+                    )
+                ).first()
+                if alert_row is None:
+                    msg = "Alert not found"
+                    raise NotFoundError(msg)
+                if alert_row.case_id is not None:
+                    msg = "Alert is already linked to a case"
+                    raise ConflictError(msg)
+                if alert_row.status == AlertStatus.DISMISSED.value:
+                    msg = "Dismissed alert cannot be promoted to a case"
+                    raise ConflictError(msg)
+                if subject_account_id is None:
+                    subject_account_id = alert_row.subject_account_id
+
+            case_id = new_id()
+            case_num = await _next_case_number(conn, actor.tenant_id)
+            row = (
+                await conn.execute(
+                    insert(tables.cases)
+                    .values(
+                        id=case_id,
+                        tenant_id=actor.tenant_id,
+                        case_number=case_num,
+                        kind=cmd.kind.value,
+                        status=CaseStatus.NEW.value,
+                        priority=cmd.priority,
+                        assignee_user_id=None,
+                        subject_account_id=subject_account_id,
+                        opened_at=cmd.at,
+                        sla_due_at=case_sla_due(priority=cmd.priority, opened_at=cmd.at),
+                        closed_at=None,
+                        closure_reason=None,
+                        version=1,
+                    )
+                    .returning(tables.cases)
+                )
+            ).one()
+
+            if cmd.alert_id is not None:
+                await conn.execute(
+                    update(tables.alerts)
+                    .where(
+                        tables.alerts.c.tenant_id == actor.tenant_id,
+                        tables.alerts.c.id == cmd.alert_id,
+                    )
+                    .values(status=AlertStatus.LINKED.value, case_id=case_id)
+                )
+
+            await conn.execute(
+                insert(tables.case_events).values(
+                    id=new_id(),
+                    tenant_id=actor.tenant_id,
+                    case_id=case_id,
+                    event="case.opened",
+                    actor_type=actor.actor_type.value,
+                    actor_id=actor.actor_id,
+                    at=cmd.at,
+                    details={
+                        "kind": cmd.kind.value,
+                        "priority": cmd.priority,
+                        "alert_id": str(cmd.alert_id) if cmd.alert_id else None,
+                    },
+                )
+            )
+            if cmd.initial_note:
+                await conn.execute(
+                    insert(tables.case_notes).values(
+                        id=new_id(),
+                        tenant_id=actor.tenant_id,
+                        case_id=case_id,
+                        author_user_id=actor.user_id or actor.tenant_id,
+                        body=cmd.initial_note,
+                        created_at=cmd.at,
+                    )
+                )
+            await conn.execute(
+                insert(tables.outbox).values(
+                    id=new_id(),
+                    tenant_id=actor.tenant_id,
+                    topic="case.opened",
+                    payload={"case_id": str(case_id), "case_number": case_num},
+                    occurred_at=cmd.at,
+                    published_at=None,
+                    attempts=0,
+                )
+            )
+            await append_audit_entry(
+                conn,
+                AuditWriteInput(
+                    tenant_id=actor.tenant_id,
+                    occurred_at=cmd.at,
+                    actor_type=actor.actor_type,
+                    actor_id=actor.actor_id,
+                    action="case.created",
+                    entity_type="CASE",
+                    entity_id=str(case_id),
+                    request_id=actor.request_id,
+                    payload={"case_number": case_num, "kind": cmd.kind.value},
+                ),
+            )
+            return _row_to_case(row)
 
     async def list_cases(
         self,

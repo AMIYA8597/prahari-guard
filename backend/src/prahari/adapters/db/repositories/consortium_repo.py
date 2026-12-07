@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, delete, insert, or_, select, text, tuple_, update
+from sqlalchemy import and_, insert, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -239,10 +239,11 @@ class PostgresConsortiumRepository:
                 new_id_fn=new_id,
             )
 
-            await conn.execute(delete(tables.consortium_clusters))
+            await conn.execute(
+                update(tables.consortium_clusters).values(size=0, confirmed_count=0, computed_at=at)
+            )
             if summaries:
-                await conn.execute(
-                    insert(tables.consortium_clusters),
+                stmt = pg_insert(tables.consortium_clusters).values(
                     [
                         {
                             "cluster_id": s.cluster_id,
@@ -252,8 +253,18 @@ class PostgresConsortiumRepository:
                             "computed_at": at,
                         }
                         for s in summaries
-                    ],
+                    ]
                 )
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=[tables.consortium_clusters.c.cluster_id],
+                    set_={
+                        "size": stmt.excluded.size,
+                        "confirmed_count": stmt.excluded.confirmed_count,
+                        "risk_level": stmt.excluded.risk_level,
+                        "computed_at": stmt.excluded.computed_at,
+                    },
+                )
+                await conn.execute(stmt)
             for nid, cid in node_to_cluster.items():
                 await conn.execute(
                     update(tables.consortium_identifiers)
@@ -280,7 +291,7 @@ class PostgresConsortiumRepository:
         after: tuple[datetime, UUID] | None,
     ) -> list[ConsortiumClusterSummary]:
         async with consortium_tx(self._engine) as conn:
-            conds: list[Any] = []
+            conds: list[Any] = [tables.consortium_clusters.c.size > 0]
             if risk_level is not None:
                 conds.append(tables.consortium_clusters.c.risk_level == risk_level.value)
             if after is not None:
@@ -309,7 +320,8 @@ class PostgresConsortiumRepository:
             row = (
                 await conn.execute(
                     select(tables.consortium_clusters).where(
-                        tables.consortium_clusters.c.cluster_id == cluster_id
+                        tables.consortium_clusters.c.cluster_id == cluster_id,
+                        tables.consortium_clusters.c.size > 0,
                     )
                 )
             ).first()

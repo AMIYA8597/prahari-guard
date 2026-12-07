@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, insert, select, update
+from sqlalchemy import and_, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from prahari.adapters.db import tables
@@ -123,7 +123,8 @@ class PostgresTraceRepository:
 
             complaint_id = new_id()
             trace_id = new_id()
-            narrative_enc = self._keyring.encrypt(cmd.narrative) if cmd.narrative else None
+            aad = str(cmd.actor.tenant_id).encode("utf-8")
+            narrative_enc = self._keyring.encrypt(cmd.narrative, aad=aad) if cmd.narrative else None
             comp_row = (
                 await conn.execute(
                     insert(tables.complaints)
@@ -200,6 +201,10 @@ class PostgresTraceRepository:
             if tr is None:
                 msg = "Trace not found"
                 raise NotFoundError(msg)
+            await conn.execute(
+                text("select set_config('app.tenant_id', :tid, true)"),
+                {"tid": str(tr.requested_by_tenant_id)},
+            )
             comp = (
                 await conn.execute(select(tables.complaints).where(tables.complaints.c.id == tr.complaint_id))
             ).one()
@@ -363,6 +368,21 @@ class PostgresTraceRepository:
                 )
             ).first()
             return _row_to_trace(row) if row is not None else None
+
+    async def list_traces(
+        self,
+        *,
+        tenant_id: UUID,
+        status: TraceStatus | None,
+        limit: int,
+    ) -> list[TraceRecord]:
+        async with tenant_tx(self._engine, tenant_id) as conn:
+            stmt = select(tables.traces).where(tables.traces.c.requested_by_tenant_id == tenant_id)
+            if status is not None:
+                stmt = stmt.where(tables.traces.c.status == status.value)
+            stmt = stmt.order_by(tables.traces.c.id.desc()).limit(limit)
+            rows = (await conn.execute(stmt)).all()
+            return [_row_to_trace(r) for r in rows]
 
     async def list_recommendations(
         self,

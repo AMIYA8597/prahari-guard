@@ -14,7 +14,7 @@ from prahari.adapters.db import tables
 from prahari.adapters.db.audit import AuditWriteInput, append_audit_entry
 from prahari.adapters.db.uow import platform_tx, tenant_tx
 from prahari.adapters.notify.notices import HoldNoticeRenderInput, NoticeRenderer, render_hold_notice
-from prahari.core.crypto import AesGcmKeyring
+from prahari.core.crypto import AesGcmKeyring, CryptoTamperError
 from prahari.core.errors import ConflictError, NotFoundError, SopViolationError
 from prahari.core.ids import new_id
 from prahari.core.metrics import HOLDS_ACTIVE, SOP_BREACHES_TOTAL, SWEEPER_LAG_SECONDS
@@ -349,6 +349,7 @@ class PostgresHoldsRepository:
             view = _row_to_view(cur)
             target, is_late, new_dec_due = compute_explanation_intake(view, received_at=at, cfg=self._cfg)
             exp_id = new_id()
+            aad = str(cmd.actor.tenant_id).encode("utf-8")
             await conn.execute(
                 insert(tables.hold_explanations).values(
                     id=exp_id,
@@ -356,7 +357,7 @@ class PostgresHoldsRepository:
                     hold_id=cmd.hold_id,
                     received_at=at,
                     channel=cmd.channel.value,
-                    text_enc=self._keyring.encrypt(cmd.text),
+                    text_enc=self._keyring.encrypt(cmd.text, aad=aad),
                     document_refs=list(cmd.document_refs),
                     late=is_late,
                 )
@@ -1075,7 +1076,11 @@ async def _create_and_queue_notice(*, deps: _HoldNoticeDeps, cmd: _QueueNoticeCm
             .where(tables.accounts.c.id == h.account_id)
         )
     ).one()
-    acct_num = deps.keyring.decrypt(joined.account_number_enc).decode("utf-8")
+    aad = str(h.tenant_id).encode("utf-8")
+    try:
+        acct_num = deps.keyring.decrypt(joined.account_number_enc, aad=aad).decode("utf-8")
+    except CryptoTamperError:
+        acct_num = deps.keyring.decrypt(joined.account_number_enc).decode("utf-8")
     rendered = render_hold_notice(
         deps.renderer,
         params=HoldNoticeRenderInput(
@@ -1110,7 +1115,7 @@ async def _create_and_queue_notice(*, deps: _HoldNoticeDeps, cmd: _QueueNoticeCm
             template_sha256=rendered.template_sha256,
             language=rendered.language,
             channel=NoticeChannel.IN_APP.value,
-            rendered_body_enc=deps.keyring.encrypt(rendered.body),
+            rendered_body_enc=deps.keyring.encrypt(rendered.body, aad=aad),
             due_at=cmd.due_at,
             sent_at=None,
             delivery_status=NoticeDeliveryStatus.QUEUED.value,
@@ -1485,7 +1490,11 @@ def _row_to_event(row: Any) -> HoldEventRecord:
 
 
 def _row_to_notice(row: Any, keyring: AesGcmKeyring) -> NoticeRecord:
-    body = keyring.decrypt(row.rendered_body_enc).decode("utf-8")
+    aad = str(row.tenant_id).encode("utf-8")
+    try:
+        body = keyring.decrypt(row.rendered_body_enc, aad=aad).decode("utf-8")
+    except CryptoTamperError:
+        body = keyring.decrypt(row.rendered_body_enc).decode("utf-8")
     return NoticeRecord(
         id=row.id,
         tenant_id=row.tenant_id,

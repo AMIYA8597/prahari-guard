@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import insert, select, text, update
+from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -17,6 +17,7 @@ from prahari.ports.auth import (
     ApiClientSummary,
     CreateApiClientCmd,
     MembershipRecord,
+    TenantSummaryRecord,
     UpsertMembershipCmd,
 )
 
@@ -224,6 +225,31 @@ class PostgresAuthRepository:
             )
             await conn.execute(stmt)
 
+    async def list_tenants(self, *, tenant_id: UUID | None = None) -> list[TenantSummaryRecord]:
+        stmt = select(
+            tables.tenants.c.id,
+            tables.tenants.c.code,
+            tables.tenants.c.name,
+            tables.tenants.c.kind,
+            tables.tenants.c.bank_code,
+            tables.tenants.c.demo_mode,
+        ).order_by(tables.tenants.c.code.asc())
+        if tenant_id is not None:
+            stmt = stmt.where(tables.tenants.c.id == tenant_id)
+        async with system_tx(self._engine) as conn:
+            rows = (await conn.execute(stmt)).all()
+            return [
+                TenantSummaryRecord(
+                    id=row.id,
+                    code=row.code,
+                    name=row.name,
+                    kind=TenantKind(row.kind),
+                    bank_code=row.bank_code,
+                    demo_mode=bool(row.demo_mode),
+                )
+                for row in rows
+            ]
+
 
 class PostgresNonceStore:
     """Replay-protection nonce store backed by prahari.request_nonces."""
@@ -249,3 +275,70 @@ class PostgresNonceStore:
             )
             res = await conn.execute(stmt)
             return res.first() is not None
+
+
+class PostgresTokenRevocationStore:
+    """Durable JWT and user-session revocation store backed by Postgres."""
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+
+    async def revoke_token(self, token_id: str, expires_at_ts: float) -> None:
+        exp_dt = datetime.fromtimestamp(expires_at_ts, tz=UTC)
+        async with system_tx(self._engine) as conn:
+            stmt = (
+                pg_insert(tables.revoked_tokens)
+                .values(token_id=token_id, expires_at=exp_dt, revoked_at=func.now())
+                .on_conflict_do_update(
+                    index_elements=[tables.revoked_tokens.c.token_id],
+                    set_={
+                        "expires_at": func.greatest(tables.revoked_tokens.c.expires_at, exp_dt),
+                    },
+                )
+            )
+            await conn.execute(stmt)
+
+    async def is_token_revoked(self, token_id: str, now_ts: float) -> bool:
+        now_dt = datetime.fromtimestamp(now_ts, tz=UTC)
+        async with system_tx(self._engine) as conn:
+            row = (
+                await conn.execute(
+                    select(tables.revoked_tokens.c.token_id).where(
+                        tables.revoked_tokens.c.token_id == token_id,
+                        tables.revoked_tokens.c.expires_at >= now_dt,
+                    )
+                )
+            ).first()
+            return row is not None
+
+    async def revoke_user_sessions(self, user_id: UUID, revoked_at_ts: float) -> None:
+        revoked_dt = datetime.fromtimestamp(revoked_at_ts, tz=UTC)
+        async with system_tx(self._engine) as conn:
+            stmt = (
+                pg_insert(tables.revoked_user_sessions)
+                .values(user_id=user_id, revoked_before=revoked_dt, updated_at=func.now())
+                .on_conflict_do_update(
+                    index_elements=[tables.revoked_user_sessions.c.user_id],
+                    set_={
+                        "revoked_before": func.greatest(
+                            tables.revoked_user_sessions.c.revoked_before, revoked_dt
+                        ),
+                        "updated_at": func.now(),
+                    },
+                )
+            )
+            await conn.execute(stmt)
+
+    async def user_revoked_before(self, user_id: UUID) -> float | None:
+        async with system_tx(self._engine) as conn:
+            row = (
+                await conn.execute(
+                    select(tables.revoked_user_sessions.c.revoked_before).where(
+                        tables.revoked_user_sessions.c.user_id == user_id
+                    )
+                )
+            ).first()
+            if row is None:
+                return None
+            dt: datetime = row.revoked_before
+            return dt.timestamp()

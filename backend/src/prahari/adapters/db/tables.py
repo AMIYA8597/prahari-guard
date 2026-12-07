@@ -74,6 +74,22 @@ request_nonces = Table(
     Column("seen_at", DateTime(timezone=True), nullable=False),
 )
 
+revoked_tokens = Table(
+    "revoked_tokens",
+    metadata,
+    Column("token_id", Text, primary_key=True),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("revoked_at", DateTime(timezone=True), nullable=False),
+)
+
+revoked_user_sessions = Table(
+    "revoked_user_sessions",
+    metadata,
+    Column("user_id", UUID(as_uuid=True), primary_key=True),
+    Column("revoked_before", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
 tenant_counters = Table(
     "tenant_counters",
     metadata,
@@ -780,4 +796,28 @@ audit_log = Table(
     Column("payload", JSONB, nullable=False),
     Column("prev_hash", LargeBinary, nullable=False),
     Column("hash", LargeBinary, nullable=False),
+)
+
+evidence_files = Table(
+    "evidence_files",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True),
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False),
+    Column("case_id", UUID(as_uuid=True), ForeignKey("cases.id"), nullable=False),
+    Column("original_filename", Text, nullable=False),
+    Column("sanitized_filename", Text, nullable=False),
+    Column("declared_content_type", Text, nullable=False),
+    Column("detected_mime_type", Text, nullable=False),
+    Column("size_bytes", BigInteger, nullable=False),
+    Column("sha256_hex", Text, nullable=False),
+    Column("storage_key", Text, nullable=False, unique=True),
+    Column("quarantine_status", Text, nullable=False),
+    Column("scan_engine", Text, nullable=True),
+    Column("scan_verdict", Text, nullable=True),
+    Column("rejection_reason", Text, nullable=True),
+    Column("uploaded_by", Text, nullable=False),
+    Column("uploaded_at", DateTime(timezone=True), nullable=False),
+    Column("scanned_at", DateTime(timezone=True), nullable=True),
+    Column("reviewed_by", Text, nullable=True),
+    Column("reviewed_at", DateTime(timezone=True), nullable=True),
 )
