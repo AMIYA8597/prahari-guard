@@ -11,6 +11,8 @@ from typing import Any
 
 import structlog
 
+from prahari.core.metrics import SECURITY_EVENTS_TOTAL
+
 _request_id_var: ContextVar[str | None] = ContextVar("prahari_request_id", default=None)
 _tenant_code_var: ContextVar[str | None] = ContextVar("prahari_tenant_code", default=None)
 _principal_type_var: ContextVar[str | None] = ContextVar("prahari_principal_type", default=None)
@@ -36,9 +38,25 @@ SENSITIVE_FIELD_NAMES = frozenset(
         "api_key",
         "token",
         "authorization",
+        "access_token",
+        "refresh_token",
+        "jwt",
+        "bearer",
+        "cookie",
+        "signing_secret_b64",
+        "api_key_pepper",
+        "pii_encryption_keys",
+        "pan",
+        "aadhaar",
+        "x-api-key",
+        "x-prahari-signature",
     }
 )
 
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b")
+_PRK_RE = re.compile(r"\bprk_(?:live|test)_[a-z0-9]{8}_[A-Za-z0-9]{16,}\b")
+_BEARER_RE = re.compile(r"\bBearer\s+[A-Za-z0-9._\-+/=]{12,}\b", re.I)
+_PAN_RE = re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b")
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
 _VPA_RE = re.compile(r"\b[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,63}\b")
 _MOBILE_RE = re.compile(r"(?<!\d)(?:\+?91[\s\-]?|0)?[6-9]\d{4}[\s\-]?\d{5}(?!\d)")
@@ -68,8 +86,12 @@ def clear_log_context() -> None:
 
 
 def redact_text(value: str) -> str:
-    """Redact emails, VPAs, Indian mobile numbers, and long digit sequences from free text."""
-    redacted = _EMAIL_RE.sub("[REDACTED_EMAIL]", value)
+    """Redact credentials, tokens, PANs, emails, VPAs, mobiles, and long digits from free text."""
+    redacted = _JWT_RE.sub("[REDACTED_JWT]", value)
+    redacted = _PRK_RE.sub("[REDACTED_API_KEY]", redacted)
+    redacted = _BEARER_RE.sub("Bearer [REDACTED_TOKEN]", redacted)
+    redacted = _PAN_RE.sub("[REDACTED_PAN]", redacted)
+    redacted = _EMAIL_RE.sub("[REDACTED_EMAIL]", redacted)
     redacted = _VPA_RE.sub("[REDACTED_VPA]", redacted)
     redacted = _MOBILE_RE.sub("[REDACTED_MOBILE]", redacted)
     return _LONG_DIGITS_RE.sub("[REDACTED_DIGITS]", redacted)
@@ -154,3 +176,17 @@ def configure_logging(level: str = "INFO") -> None:
 def get_logger(name: str) -> Any:
     """Return a configured structlog logger."""
     return structlog.get_logger(name)
+
+
+def emit_security_event(
+    event: str,
+    *,
+    outcome: str,
+    severity: str = "warning",
+    **fields: Any,
+) -> None:
+    """Emit a structured redacted security monitoring event and increment Prometheus counter."""
+    SECURITY_EVENTS_TOTAL.labels(event=event, outcome=outcome).inc()
+    logger = get_logger("prahari.security")
+    log_fn = getattr(logger, severity, logger.warning)
+    log_fn(event, outcome=outcome, **fields)

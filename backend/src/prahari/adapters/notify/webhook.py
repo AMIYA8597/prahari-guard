@@ -143,11 +143,19 @@ class WebhookSender:
             "X-Prahari-Webhook-Signature": sig,
         }
         if self._client is not None:
-            resp = await self._client.post(dispatch.target_url, content=body_bytes, headers=headers)
+            resp = await self._client.post(
+                dispatch.target_url, content=body_bytes, headers=headers, follow_redirects=False
+            )
+            if 300 <= resp.status_code < 400:  # noqa: PLR2004
+                msg = f"Webhook redirects are forbidden by SSRF policy ({resp.status_code})"
+                raise SsrfBlockedError(msg)
             resp.raise_for_status()
             return int(resp.status_code)
 
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
+        async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False) as client:
             resp = await client.post(dispatch.target_url, content=body_bytes, headers=headers)
+            if 300 <= resp.status_code < 400:  # noqa: PLR2004
+                msg = f"Webhook redirects are forbidden by SSRF policy ({resp.status_code})"
+                raise SsrfBlockedError(msg)
             resp.raise_for_status()
             return int(resp.status_code)

@@ -22,17 +22,33 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from prahari.adapters.auth.nonce_store import ResilientNonceStore
 from prahari.adapters.auth.rate_limit import InMemoryGcraRateLimiter, RedisGcraRateLimiter
+from prahari.adapters.auth.token_revocation import (
+    InMemoryTokenRevocationStore,
+    ResilientTokenRevocationStore,
+    token_fingerprint,
+)
+from prahari.adapters.crypto import build_key_provider
 from prahari.adapters.db.engine import create_db_engine
-from prahari.adapters.db.repositories.auth_repo import PostgresAuthRepository, PostgresNonceStore
+from prahari.adapters.db.repositories.auth_repo import (
+    PostgresAuthRepository,
+    PostgresNonceStore,
+    PostgresTokenRevocationStore,
+)
 from prahari.adapters.db.uow import tenant_tx
 from prahari.core.clock import Clock, SystemClock
-from prahari.core.crypto import AesGcmKeyring, constant_time_eq
+from prahari.core.crypto import KeyProvider, constant_time_eq
 from prahari.core.errors import ForbiddenError, RateLimitedError, UnauthenticatedError
-from prahari.core.logging import bind_log_context
+from prahari.core.logging import bind_log_context, emit_security_event, get_logger
 from prahari.core.metrics import RATE_LIMITED_TOTAL
-from prahari.domain.authz import Permission, Principal, permissions_for_roles
+from prahari.domain.authz import PRIVILEGED_ROLES, Permission, Principal, permissions_for_roles
 from prahari.domain.enums import ApiClientStatus
-from prahari.ports.auth import ApiClientAuthRecord, AuthRepository, NonceStore, RateLimiter
+from prahari.ports.auth import (
+    ApiClientAuthRecord,
+    AuthRepository,
+    NonceStore,
+    RateLimiter,
+    TokenRevocationStore,
+)
 from prahari.settings import Settings
 
 _API_KEY_RE = re.compile(r"^(prk_(?:live|test)_[a-z0-9]{8})_[A-Za-z0-9]{32}$")
@@ -40,7 +56,10 @@ _NONCE_RE = re.compile(r"^[A-Za-z0-9_\-]{16,64}$")
 _CLOCK_SKEW_SECONDS = 300
 _NONCE_TTL_SECONDS = 600
 _JWKS_CACHE_TTL_SECONDS = 600
-_JWT_LEEWAY_SECONDS = 30
+_JWKS_REFRESH_WINDOW_SECONDS = 30
+_JWKS_REFRESH_BURST_CAP = 3
+_JWT_LEEWAY_SECONDS = 5
+_logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -97,6 +116,8 @@ class JwksVerifier:
         self._http = http_client
         self._keys: dict[str, Any] = {}
         self._fetched_at: datetime | None = None
+        self._refresh_window_start: datetime | None = None
+        self._refresh_count_in_window: int = 0
         self._lock = asyncio.Lock()
 
     async def _fetch_jwks(self) -> dict[str, Any]:
@@ -133,8 +154,19 @@ class JwksVerifier:
                 or (now - self._fetched_at).total_seconds() >= _JWKS_CACHE_TTL_SECONDS
             )
             if cache_stale or kid not in self._keys:
+                if (
+                    not cache_stale
+                    and self._refresh_window_start is not None
+                    and (now - self._refresh_window_start).total_seconds() < _JWKS_REFRESH_WINDOW_SECONDS
+                ):
+                    if self._refresh_count_in_window >= _JWKS_REFRESH_BURST_CAP:
+                        return None
+                else:
+                    self._refresh_window_start = now
+                    self._refresh_count_in_window = 0
                 self._keys = await self._fetch_jwks()
                 self._fetched_at = now
+                self._refresh_count_in_window += 1
             return self._keys.get(kid)
 
     async def verify(self, token: str) -> dict[str, Any]:
@@ -207,6 +239,16 @@ class JwksVerifier:
         return dict(claims)
 
 
+def get_key_provider(request: Request) -> KeyProvider:
+    """Resolve and cache active KeyProvider from app.state or Settings."""
+    provider: KeyProvider | None = getattr(request.app.state, "key_provider", None)
+    if provider is None:
+        settings: Settings = request.app.state.settings
+        provider = build_key_provider(settings)
+        request.app.state.key_provider = provider
+    return provider
+
+
 def get_clock(request: Request) -> Clock:
     clk: Clock | None = getattr(request.app.state, "clock", None)
     if clk is None:
@@ -251,6 +293,21 @@ def get_rate_limiter(request: Request) -> RateLimiter:
     return limiter
 
 
+def get_token_revocation_store(request: Request) -> TokenRevocationStore:
+    store: TokenRevocationStore | None = getattr(request.app.state, "token_revocation_store", None)
+    if store is None:
+        redis_client = getattr(request.app.state, "redis", None)
+        db_engine = getattr(request.app.state, "db_engine", None)
+        fallback: TokenRevocationStore = (
+            PostgresTokenRevocationStore(db_engine)
+            if db_engine is not None
+            else InMemoryTokenRevocationStore()
+        )
+        store = ResilientTokenRevocationStore(redis_client, fallback)
+        request.app.state.token_revocation_store = store
+    return store
+
+
 def get_jwks_verifier(request: Request) -> JwksVerifier:
     verifier: JwksVerifier | None = getattr(request.app.state, "jwks_verifier", None)
     if verifier is None:
@@ -269,6 +326,15 @@ def _route_class_and_limit(request: Request, settings: Settings) -> tuple[str, i
     if path.startswith(("/v1/transactions", "/v1/customers", "/v1/accounts", "/v1/liquidity-events")):
         rate = max(settings.RATE_LIMIT_DEFAULT_PER_SEC, settings.RATE_LIMIT_SCORE_PER_SEC // 2)
         return "ingest", rate, rate * 2
+    if path.startswith(("/v1/graph/", "/v1/traces/", "/v1/complaints")):
+        rate = max(5, settings.RATE_LIMIT_DEFAULT_PER_SEC // 2)
+        return "graph", rate, rate * 2
+    if path.startswith("/v1/investigator/"):
+        rate = max(5, settings.RATE_LIMIT_DEFAULT_PER_SEC // 2)
+        return "investigator", rate, rate * 2
+    if path.startswith(("/v1/reports/", "/v1/admin/")):
+        rate = max(10, settings.RATE_LIMIT_DEFAULT_PER_SEC // 2)
+        return "sensitive", rate, rate * 2
     rate = settings.RATE_LIMIT_DEFAULT_PER_SEC
     return "default", rate, rate * 2
 
@@ -311,7 +377,6 @@ def _extract_signing_headers(request: Request, now: datetime) -> tuple[str, str,
 async def _lookup_and_check_api_key(
     request: Request,
     token: str,
-    settings: Settings,
     auth_repo: AuthRepository,
 ) -> tuple[str, ApiClientAuthRecord]:
     match = _API_KEY_RE.fullmatch(token)
@@ -324,7 +389,8 @@ async def _lookup_and_check_api_key(
         msg = "Unknown API key"
         raise UnauthenticatedError(msg)
 
-    expected_hash = hmac.new(settings.api_key_pepper_bytes, token.encode("utf-8"), "sha256").digest()
+    pepper = get_key_provider(request).get_api_key_pepper()
+    expected_hash = hmac.new(pepper, token.encode("utf-8"), "sha256").digest()
     if not constant_time_eq(expected_hash, record.key_hash):
         msg = "Invalid API key"
         raise UnauthenticatedError(msg)
@@ -336,16 +402,15 @@ async def _lookup_and_check_api_key(
 
 
 async def _authenticate_machine(request: Request, token: str) -> Principal:
-    settings: Settings = request.app.state.settings
     clock = get_clock(request)
     auth_repo = get_auth_repo(request)
     nonce_store = get_nonce_store(request)
 
-    prefix, record = await _lookup_and_check_api_key(request, token, settings, auth_repo)
+    prefix, record = await _lookup_and_check_api_key(request, token, auth_repo)
     now = clock.now()
     ts_raw, nonce, sig = _extract_signing_headers(request, now)
 
-    keyring = AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID)
+    keyring = get_key_provider(request).get_pii_keyring()
     signing_secret = keyring.decrypt(record.signing_secret_enc)
     canonical = canonical_request_string(
         CanonicalRequest(
@@ -382,15 +447,33 @@ async def _authenticate_human(
     request: Request,
     token: str,
     *,
-    verifier: JwksVerifier,
-    auth_repo: AuthRepository,
+    now_ts: float,
 ) -> Principal:
+    verifier = get_jwks_verifier(request)
+    auth_repo = get_auth_repo(request)
+    revocation_store = get_token_revocation_store(request)
     claims = await verifier.verify(token)
     try:
         user_id = UUID(str(claims["sub"]))
     except (KeyError, ValueError) as exc:
         msg = "JWT missing valid sub UUID"
         raise UnauthenticatedError(msg) from exc
+
+    jti_raw = claims.get("jti")
+    jti = str(jti_raw) if isinstance(jti_raw, str) and jti_raw else None
+    tok_fp = token_fingerprint(token, jti=jti)
+    if await revocation_store.is_token_revoked(tok_fp, now_ts):
+        msg = "Token has been revoked"
+        raise UnauthenticatedError(msg)
+
+    iat_raw = claims.get("iat")
+    iat_val = int(iat_raw) if isinstance(iat_raw, int | float) else None
+    exp_raw = claims.get("exp")
+    exp_val = int(exp_raw) if isinstance(exp_raw, int | float) else None
+    revoked_before = await revocation_store.user_revoked_before(user_id)
+    if revoked_before is not None and (iat_val is None or float(iat_val) <= revoked_before):
+        msg = "User session has been revoked"
+        raise UnauthenticatedError(msg)
 
     memberships = await auth_repo.memberships_for_user(user_id)
     if not memberships:
@@ -416,6 +499,8 @@ async def _authenticate_human(
     first = selected[0]
     roles = frozenset(m.role for m in selected)
     perms = frozenset(p.value for p in permissions_for_roles(roles))
+    aal_raw = claims.get("aal")
+    aal = str(aal_raw).lower() if isinstance(aal_raw, str) and aal_raw else None
     return Principal(
         kind="USER",
         principal_id=f"user:{user_id}",
@@ -426,11 +511,41 @@ async def _authenticate_human(
         permissions=perms,
         display_name=first.display_name,
         user_id=user_id,
+        aal=aal,
+        token_jti=tok_fp,
+        token_iat=iat_val,
+        token_exp=exp_val,
     )
 
 
 async def current_principal(request: Request) -> Principal:
     """Authenticate human JWT or signed API key, enforce rate limit, and bind log context."""
+    settings: Settings = request.app.state.settings
+    clock = get_clock(request)
+    now_ts = clock.now().timestamp()
+    limiter = get_rate_limiter(request)
+
+    client_ip = getattr(request.state, "client_ip", None) or (
+        request.client.host if request.client else "unknown"
+    )
+    pre_rl = await limiter.check(
+        principal_key=f"ip:{client_ip}",
+        route_class="preauth",
+        rate_per_sec=settings.RATE_LIMIT_PREAUTH_PER_SEC,
+        burst=settings.RATE_LIMIT_PREAUTH_PER_SEC * 2,
+        now_seconds=now_ts,
+    )
+    if not pre_rl.allowed:
+        RATE_LIMITED_TOTAL.inc()
+        headers = {
+            "RateLimit-Limit": str(pre_rl.limit),
+            "RateLimit-Remaining": str(pre_rl.remaining),
+            "RateLimit-Reset": str(pre_rl.reset_seconds),
+            "Retry-After": str(pre_rl.retry_after_seconds),
+        }
+        msg = "Rate limit exceeded"
+        raise RateLimitedError(msg, headers=headers)
+
     auth_header = request.headers.get("Authorization", "")
     if not auth_header.startswith("Bearer "):
         msg = "Missing Bearer authorization token"
@@ -440,27 +555,22 @@ async def current_principal(request: Request) -> Principal:
         msg = "Empty Bearer authorization token"
         raise UnauthenticatedError(msg)
 
-    settings: Settings = request.app.state.settings
-    clock = get_clock(request)
-
     if token.startswith("prk_"):
         principal = await _authenticate_machine(request, token)
     else:
         principal = await _authenticate_human(
             request,
             token,
-            verifier=get_jwks_verifier(request),
-            auth_repo=get_auth_repo(request),
+            now_ts=now_ts,
         )
 
     route_class, rate_per_sec, burst = _route_class_and_limit(request, settings)
-    limiter = get_rate_limiter(request)
     rl = await limiter.check(
         principal_key=principal.principal_id,
         route_class=route_class,
         rate_per_sec=rate_per_sec,
         burst=burst,
-        now_seconds=clock.now().timestamp(),
+        now_seconds=now_ts,
     )
     request.state.rate_limit_headers = {
         "RateLimit-Limit": str(rl.limit),
@@ -484,10 +594,26 @@ CurrentPrincipal = Annotated[Principal, Depends(current_principal)]
 
 
 def require(*permissions: Permission) -> Callable[[CurrentPrincipal, Request], Awaitable[Principal]]:
-    """Return a FastAPI dependency requiring all listed permissions on the authenticated Principal."""
+    """Return a FastAPI dependency requiring all listed permissions and privileged MFA if enabled."""
 
     async def _check(principal: CurrentPrincipal, request: Request) -> Principal:
         settings: Settings = request.app.state.settings
+        if (
+            principal.kind == "USER"
+            and settings.require_privileged_mfa
+            and (principal.roles & PRIVILEGED_ROLES)
+            and principal.aal != "aal2"
+        ):
+            emit_security_event(
+                "mfa_aal2_required",
+                outcome="denied",
+                severity="warning",
+                principal_id=principal.principal_id,
+                tenant_code=principal.tenant_code,
+                path=request.url.path,
+            )
+            msg = "MFA assurance level aal2 is required for privileged roles"
+            raise ForbiddenError(msg)
         for perm in permissions:
             if not principal.has_permission(perm, env=settings.ENV):
                 msg = f"Missing required permission: {perm.value}"

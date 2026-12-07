@@ -253,12 +253,17 @@ def compute_next_deadline(h: HoldView) -> tuple[datetime, HoldDeadlineKind] | No
     return min(candidates, key=lambda item: item[0]) if candidates else None
 
 
+def _matches_actor_user(recorded: str, user_id: UUID) -> bool:
+    raw = str(user_id)
+    return recorded in (raw, f"user:{raw}")
+
+
 def validate_first_approval(h: HoldView, *, approver_id: UUID) -> HoldState:
     """Validate first approval transition (`PROPOSED -> ACTIVE | PENDING_SECOND_APPROVAL`)."""
     if h.state is not HoldState.PROPOSED:
         msg = f"Hold {h.id} cannot be approved from state {h.state.value}"
         raise InvalidStateTransitionError(msg)
-    if str(approver_id) == h.proposed_by:
+    if _matches_actor_user(h.proposed_by, approver_id):
         msg = "Approver must be distinct from the hold proposer"
         raise SopViolationError(msg)
     if h.scope is HoldScope.ACCOUNT:
@@ -281,7 +286,7 @@ def validate_second_approval(
     if required_role not in roles:
         msg = f"Second approval requires role {required_role.value}"
         raise SopViolationError(msg)
-    if str(second_approver_id) == h.proposed_by or second_approver_id == h.approved_by:
+    if _matches_actor_user(h.proposed_by, second_approver_id) or second_approver_id == h.approved_by:
         msg = "Second approver must be distinct from proposer and first approver"
         raise SopViolationError(msg)
     return HoldState.ACTIVE_AWAITING_EXPLANATION

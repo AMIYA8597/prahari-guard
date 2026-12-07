@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ipaddress
 import json
 from functools import lru_cache
 from typing import Literal
@@ -57,6 +58,8 @@ class Settings(BaseSettings):
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     PUBLIC_BASE_URL: str = "http://127.0.0.1:8000"
     CORS_ALLOWED_ORIGINS: str = "http://localhost:3000"
+    ENFORCE_HTTPS: bool | None = None
+    TRUSTED_PROXY_CIDRS: str = "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 
     # Database
     DATABASE_URL: SecretStr = SecretStr(
@@ -85,24 +88,37 @@ class Settings(BaseSettings):
     SUPABASE_JWT_ISSUER: str | None = None
     SUPABASE_JWT_AUDIENCE: str = "authenticated"
     SUPABASE_JWT_SECRET: SecretStr | None = None
+    REQUIRE_PRIVILEGED_MFA: bool | None = None
 
-    # Crypto & signing keys (32-byte base64)
-    PII_ENCRYPTION_KEYS: SecretStr
+    # Cryptographic key provider & managed Vault/KMS configuration
+    KEY_PROVIDER: Literal["env", "vault", "kms"] = "env"
+    ALLOW_ENV_KEYS_IN_PROD: bool = False
+    VAULT_ADDR: str | None = None
+    VAULT_TOKEN: SecretStr | None = None
+    VAULT_KV_MOUNT: str = "secret"
+    VAULT_KV_PATH: str = "prahari/keys"
+    VAULT_NAMESPACE: str | None = None
+    KMS_KEY_ID: str | None = None
+    KMS_WRAPPED_KEYS_JSON: SecretStr | None = None
+
+    # Env-backed crypto & signing keys (32-byte base64; required when KEY_PROVIDER=env)
+    PII_ENCRYPTION_KEYS: SecretStr | None = None
     PII_ACTIVE_KID: str = "k1"
-    BLIND_INDEX_KEY: SecretStr
-    CONSORTIUM_HMAC_KEYS: SecretStr
+    BLIND_INDEX_KEY: SecretStr | None = None
+    CONSORTIUM_HMAC_KEYS: SecretStr | None = None
     CONSORTIUM_ACTIVE_KID: str = "c1"
-    API_KEY_PEPPER: SecretStr
-    CURSOR_SIGNING_KEY: SecretStr
-    TICK_SECRET: SecretStr
+    API_KEY_PEPPER: SecretStr | None = None
+    CURSOR_SIGNING_KEY: SecretStr | None = None
+    TICK_SECRET: SecretStr | None = None
     METRICS_TOKEN: SecretStr
 
     # Worker & scheduler
-    RUN_INPROCESS_WORKER: bool = True
+    RUN_INPROCESS_WORKER: bool = False
     WORKER_BATCH_SIZE: int = Field(default=20, ge=1, le=500)
     WORKER_POLL_INTERVAL_MS: int = Field(default=1000, ge=100, le=60000)
 
     # Rate limits & body limits
+    RATE_LIMIT_PREAUTH_PER_SEC: int = Field(default=60, ge=1, le=5000)
     RATE_LIMIT_SCORE_PER_SEC: int = Field(default=200, ge=1, le=10000)
     RATE_LIMIT_DEFAULT_PER_SEC: int = Field(default=20, ge=1, le=5000)
     MAX_BODY_BYTES: int = Field(default=1048576, ge=1024, le=10485760)
@@ -111,21 +127,41 @@ class Settings(BaseSettings):
     # Policy / SOP config paths & demo controls
     SOP_CONFIG_PATH: str = "config/sop/rbi_draft_2026_09_11.yaml"
     POLICY_DEFAULT_PATH: str = "config/policy/default_v1.yaml"
+    PAYER_MODEL_PROVIDER: Literal["yaml", "onnx"] = "yaml"
+    AI_MANIFEST_PATH: str | None = None
     DEMO_ALLOW_CLOCK_OFFSET: bool = False
+
+    # Evidence storage & ClamAV (clamd) malware scanner
+    EVIDENCE_STORAGE_ROOT: str = "var/evidence_store"
+    CLAMD_HOST: str | None = None
+    CLAMD_PORT: int = Field(default=3310, ge=1, le=65535)
+    CLAMD_SOCKET: str | None = None
+    EVIDENCE_SCAN_TIMEOUT_SECONDS: float = Field(default=15.0, ge=0.2, le=120.0)
 
     # Observability
     OTEL_EXPORTER_OTLP_ENDPOINT: str | None = None
 
     @field_validator("PII_ENCRYPTION_KEYS", "CONSORTIUM_HMAC_KEYS")
     @classmethod
-    def _validate_keyring(cls, val: SecretStr) -> SecretStr:
-        _parse_keyring(val.get_secret_value(), "keyring")
+    def _validate_keyring(cls, val: SecretStr | None) -> SecretStr | None:
+        if val is not None:
+            _parse_keyring(val.get_secret_value(), "keyring")
         return val
 
     @field_validator("BLIND_INDEX_KEY", "API_KEY_PEPPER", "CURSOR_SIGNING_KEY", "TICK_SECRET")
     @classmethod
-    def _validate_32_byte_secret(cls, val: SecretStr) -> SecretStr:
-        _decode_b64_32(val.get_secret_value(), "secret_key")
+    def _validate_32_byte_secret(cls, val: SecretStr | None) -> SecretStr | None:
+        if val is not None:
+            _decode_b64_32(val.get_secret_value(), "secret_key")
+        return val
+
+    @field_validator("TRUSTED_PROXY_CIDRS")
+    @classmethod
+    def _validate_trusted_proxy_cidrs(cls, val: str) -> str:
+        for item in val.split(","):
+            stripped = item.strip()
+            if stripped:
+                ipaddress.ip_network(stripped, strict=False)
         return val
 
     @field_validator("METRICS_TOKEN")
@@ -136,30 +172,100 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         return val
 
-    @model_validator(mode="after")
-    def _validate_cross_fields(self) -> Settings:
-        pii_keys = _parse_keyring(self.PII_ENCRYPTION_KEYS.get_secret_value(), "PII_ENCRYPTION_KEYS")
+    def _validate_env_keys_present(self) -> None:
+        required_secrets = {
+            "PII_ENCRYPTION_KEYS": self.PII_ENCRYPTION_KEYS,
+            "BLIND_INDEX_KEY": self.BLIND_INDEX_KEY,
+            "CONSORTIUM_HMAC_KEYS": self.CONSORTIUM_HMAC_KEYS,
+            "API_KEY_PEPPER": self.API_KEY_PEPPER,
+            "CURSOR_SIGNING_KEY": self.CURSOR_SIGNING_KEY,
+            "TICK_SECRET": self.TICK_SECRET,
+        }
+        missing = [name for name, val in required_secrets.items() if val is None]
+        if missing:
+            msg = f"Missing required env keys for KEY_PROVIDER=env: {', '.join(missing)}"
+            raise ValueError(msg)
+        pii_keys = _parse_keyring(
+            self.PII_ENCRYPTION_KEYS.get_secret_value(),  # type: ignore[union-attr]
+            "PII_ENCRYPTION_KEYS",
+        )
         if self.PII_ACTIVE_KID not in pii_keys:
             msg = f"PII_ACTIVE_KID {self.PII_ACTIVE_KID!r} missing from PII_ENCRYPTION_KEYS"
             raise ValueError(msg)
 
-        consortium_keys = _parse_keyring(self.CONSORTIUM_HMAC_KEYS.get_secret_value(), "CONSORTIUM_HMAC_KEYS")
+        consortium_keys = _parse_keyring(
+            self.CONSORTIUM_HMAC_KEYS.get_secret_value(),  # type: ignore[union-attr]
+            "CONSORTIUM_HMAC_KEYS",
+        )
         if self.CONSORTIUM_ACTIVE_KID not in consortium_keys:
             msg = f"CONSORTIUM_ACTIVE_KID {self.CONSORTIUM_ACTIVE_KID!r} missing from CONSORTIUM_HMAC_KEYS"
             raise ValueError(msg)
 
+    def _validate_prod_invariants(self) -> None:
+        if self.KEY_PROVIDER == "env" and not self.ALLOW_ENV_KEYS_IN_PROD:
+            msg = (
+                "ENV=prod requires KEY_PROVIDER='vault' or 'kms' "
+                "(set ALLOW_ENV_KEYS_IN_PROD=true only for explicit break-glass override)"
+            )
+            raise ValueError(msg)
+        if self.REQUIRE_PRIVILEGED_MFA is False:
+            msg = "REQUIRE_PRIVILEGED_MFA cannot be disabled when ENV=prod"
+            raise ValueError(msg)
+        if self.ENFORCE_HTTPS is False:
+            msg = "ENFORCE_HTTPS cannot be disabled when ENV=prod"
+            raise ValueError(msg)
+        if self.DEMO_ALLOW_CLOCK_OFFSET:
+            msg = "DEMO_ALLOW_CLOCK_OFFSET cannot be enabled when ENV=prod"
+            raise ValueError(msg)
+        for origin in self.cors_origins_list:
+            if origin.startswith("http://"):
+                msg = f"HTTP CORS origin {origin!r} is forbidden when ENV=prod"
+                raise ValueError(msg)
+        if self.PUBLIC_BASE_URL.startswith("http://"):
+            msg = "PUBLIC_BASE_URL must use https:// when ENV=prod"
+            raise ValueError(msg)
+
+    @model_validator(mode="after")
+    def _validate_cross_fields(self) -> Settings:
+        if self.KEY_PROVIDER == "env":
+            self._validate_env_keys_present()
+        elif self.KEY_PROVIDER == "vault":
+            if not self.VAULT_ADDR or not self.VAULT_ADDR.strip() or self.VAULT_TOKEN is None:
+                msg = "KEY_PROVIDER='vault' requires VAULT_ADDR and VAULT_TOKEN"
+                raise ValueError(msg)
+            if self.ENV == "prod" and self.VAULT_ADDR.strip().startswith("http://"):
+                msg = "VAULT_ADDR must use https:// when ENV=prod"
+                raise ValueError(msg)
+        elif self.KEY_PROVIDER == "kms" and (
+            not self.KMS_KEY_ID or not self.KMS_KEY_ID.strip() or self.KMS_WRAPPED_KEYS_JSON is None
+        ):
+            msg = "KEY_PROVIDER='kms' requires KMS_KEY_ID and KMS_WRAPPED_KEYS_JSON"
+            raise ValueError(msg)
+
         if self.ENV == "prod":
-            if self.DEMO_ALLOW_CLOCK_OFFSET:
-                msg = "DEMO_ALLOW_CLOCK_OFFSET cannot be enabled when ENV=prod"
-                raise ValueError(msg)
-            for origin in self.cors_origins_list:
-                if origin.startswith("http://"):
-                    msg = f"HTTP CORS origin {origin!r} is forbidden when ENV=prod"
-                    raise ValueError(msg)
-            if self.PUBLIC_BASE_URL.startswith("http://"):
-                msg = "PUBLIC_BASE_URL must use https:// when ENV=prod"
-                raise ValueError(msg)
+            self._validate_prod_invariants()
         return self
+
+    @property
+    def require_privileged_mfa(self) -> bool:
+        if self.REQUIRE_PRIVILEGED_MFA is not None:
+            return self.REQUIRE_PRIVILEGED_MFA
+        return self.ENV == "prod"
+
+    @property
+    def enforce_https(self) -> bool:
+        if self.ENFORCE_HTTPS is not None:
+            return self.ENFORCE_HTTPS
+        return self.ENV == "prod"
+
+    @property
+    def trusted_proxy_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for item in self.TRUSTED_PROXY_CIDRS.split(","):
+            stripped = item.strip()
+            if stripped:
+                nets.append(ipaddress.ip_network(stripped, strict=False))
+        return tuple(nets)
 
     @property
     def cors_origins_list(self) -> list[str]:
@@ -175,26 +281,44 @@ class Settings(BaseSettings):
 
     @property
     def pii_keys(self) -> dict[str, bytes]:
+        if self.PII_ENCRYPTION_KEYS is None:
+            msg = "PII_ENCRYPTION_KEYS unavailable directly; use build_key_provider(settings)"
+            raise RuntimeError(msg)
         return _parse_keyring(self.PII_ENCRYPTION_KEYS.get_secret_value(), "PII_ENCRYPTION_KEYS")
 
     @property
     def consortium_keys(self) -> dict[str, bytes]:
+        if self.CONSORTIUM_HMAC_KEYS is None:
+            msg = "CONSORTIUM_HMAC_KEYS unavailable directly; use build_key_provider(settings)"
+            raise RuntimeError(msg)
         return _parse_keyring(self.CONSORTIUM_HMAC_KEYS.get_secret_value(), "CONSORTIUM_HMAC_KEYS")
 
     @property
     def blind_index_key_bytes(self) -> bytes:
+        if self.BLIND_INDEX_KEY is None:
+            msg = "BLIND_INDEX_KEY unavailable directly; use build_key_provider(settings)"
+            raise RuntimeError(msg)
         return _decode_b64_32(self.BLIND_INDEX_KEY.get_secret_value(), "BLIND_INDEX_KEY")
 
     @property
     def api_key_pepper_bytes(self) -> bytes:
+        if self.API_KEY_PEPPER is None:
+            msg = "API_KEY_PEPPER unavailable directly; use build_key_provider(settings)"
+            raise RuntimeError(msg)
         return _decode_b64_32(self.API_KEY_PEPPER.get_secret_value(), "API_KEY_PEPPER")
 
     @property
     def cursor_signing_key_bytes(self) -> bytes:
+        if self.CURSOR_SIGNING_KEY is None:
+            msg = "CURSOR_SIGNING_KEY unavailable directly; use build_key_provider(settings)"
+            raise RuntimeError(msg)
         return _decode_b64_32(self.CURSOR_SIGNING_KEY.get_secret_value(), "CURSOR_SIGNING_KEY")
 
     @property
     def tick_secret_bytes(self) -> bytes:
+        if self.TICK_SECRET is None:
+            msg = "TICK_SECRET unavailable directly; use build_key_provider(settings)"
+            raise RuntimeError(msg)
         return _decode_b64_32(self.TICK_SECRET.get_secret_value(), "TICK_SECRET")
 
 

@@ -20,6 +20,16 @@ class MembershipRecord:
 
 
 @dataclass(frozen=True)
+class TenantSummaryRecord:
+    id: UUID
+    code: str
+    name: str
+    kind: TenantKind
+    bank_code: str | None
+    demo_mode: bool
+
+
+@dataclass(frozen=True)
 class ApiClientAuthRecord:
     id: UUID
     tenant_id: UUID
@@ -97,6 +107,7 @@ class RateLimitDecision:
     remaining: int
     reset_seconds: int
     retry_after_seconds: int
+    source: Literal["redis", "memory_fallback"] = "memory_fallback"
 
 
 class AuthRepository(Protocol):
@@ -119,6 +130,8 @@ class AuthRepository(Protocol):
     async def list_memberships(self, tenant_id: UUID) -> list[tuple[UUID, Role, str, bool]]: ...
 
     async def upsert_membership(self, cmd: UpsertMembershipCmd) -> None: ...
+
+    async def list_tenants(self, *, tenant_id: UUID | None = None) -> list[TenantSummaryRecord]: ...
 
 
 class NonceStore(Protocol):
@@ -155,3 +168,13 @@ class IdempotencyStore(Protocol):
         response_status: int,
         response_body: dict[str, object],
     ) -> None: ...
+
+
+class TokenRevocationStore(Protocol):
+    async def revoke_token(self, token_id: str, expires_at_ts: float) -> None: ...
+
+    async def is_token_revoked(self, token_id: str, now_ts: float) -> bool: ...
+
+    async def revoke_user_sessions(self, user_id: UUID, revoked_at_ts: float) -> None: ...
+
+    async def user_revoked_before(self, user_id: UUID) -> float | None: ...

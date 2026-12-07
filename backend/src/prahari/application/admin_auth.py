@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from prahari.core.clock import Clock
-from prahari.core.crypto import AesGcmKeyring
+from prahari.core.crypto import AesGcmKeyring, KeyProvider
 from prahari.core.ids import new_id
 from prahari.domain.authz import validate_machine_scopes
 from prahari.ports.auth import ApiClientSummary, AuthRepository, CreateApiClientCmd
@@ -46,6 +46,7 @@ async def issue_api_client(
     settings: Settings,
     clock: Clock,
     params: IssueApiClientInput,
+    key_provider: KeyProvider | None = None,
 ) -> IssuedApiClient:
     """Create a new API client, returning raw key and signing secret once."""
     clean_scopes = validate_machine_scopes(params.scopes)
@@ -53,10 +54,15 @@ async def issue_api_client(
     prefix = f"prk_{env_tag}_{_rand_chars(_ALNUM, 8)}"
     secret_part = _rand_chars(_BASE62, 32)
     full_key = f"{prefix}_{secret_part}"
-    key_hash = hmac.new(settings.api_key_pepper_bytes, full_key.encode("utf-8"), "sha256").digest()
+    pepper = key_provider.get_api_key_pepper() if key_provider is not None else settings.api_key_pepper_bytes
+    key_hash = hmac.new(pepper, full_key.encode("utf-8"), "sha256").digest()
 
     signing_secret = secrets.token_bytes(32)
-    keyring = AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID)
+    keyring = (
+        key_provider.get_pii_keyring()
+        if key_provider is not None
+        else AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID)
+    )
     signing_secret_enc = keyring.encrypt(signing_secret)
 
     summary = await repo.create_api_client(

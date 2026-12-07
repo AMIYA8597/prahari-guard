@@ -87,3 +87,9 @@ RATE_LIMITED_TOTAL = Counter(
     "prahari_rate_limited_total",
     "Total rate-limited HTTP requests.",
 )
+
+SECURITY_EVENTS_TOTAL = Counter(
+    "prahari_security_events_total",
+    "Total security-relevant events by category and outcome.",
+    labelnames=["event", "outcome"],
+)

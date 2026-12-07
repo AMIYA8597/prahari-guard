@@ -6,6 +6,8 @@ import hmac
 import re
 import secrets
 from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Protocol
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -100,6 +102,35 @@ class AesGcmKeyring:
     def active_kid(self) -> str:
         return self._active_kid
 
+    def available_kids(self) -> tuple[str, ...]:
+        """Return configured key identifiers supported for decryption."""
+        return tuple(self._ciphers.keys())
+
+    def inspect_kid(self, blob: bytes) -> str:
+        """Read the key identifier prefix from an encrypted blob without decrypting."""
+        if len(blob) < 2:  # noqa: PLR2004
+            msg = "Ciphertext blob too short"
+            raise CryptoTamperError(msg)
+        kid_len = blob[0]
+        header_end = 1 + kid_len + _NONCE_LEN
+        if kid_len == 0 or len(blob) <= header_end:
+            msg = "Malformed ciphertext header"
+            raise CryptoTamperError(msg)
+        try:
+            return blob[1 : 1 + kid_len].decode("utf-8")
+        except UnicodeDecodeError as exc:
+            msg = "Invalid key id encoding"
+            raise CryptoTamperError(msg) from exc
+
+    def needs_rotation(self, blob: bytes) -> bool:
+        """Return True when blob was encrypted with a non-active historical key id."""
+        return self.inspect_kid(blob) != self._active_kid
+
+    def rewrap(self, blob: bytes, *, aad: bytes | None = None) -> bytes:
+        """Decrypt blob with its embedded key id and re-encrypt using active_kid + fresh nonce."""
+        plaintext = self.decrypt(blob, aad=aad)
+        return self.encrypt(plaintext, aad=aad)
+
     def encrypt(self, plaintext: str | bytes, *, aad: bytes | None = None) -> bytes:
         """Encrypt plaintext with the active key and a fresh 96-bit random nonce."""
         raw = plaintext.encode("utf-8") if isinstance(plaintext, str) else plaintext
@@ -187,3 +218,94 @@ class ConsortiumHasher:
         norm = normalise(id_type, value)
         digest = hmac.new(key, f"{id_type.value}:{norm}".encode(), "sha256").digest()
         return use_kid, digest
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedKeyMaterial:
+    """Validated cryptographic key material resolved from an active KeyProvider."""
+
+    pii_keys: dict[str, bytes]
+    pii_active_kid: str
+    blind_index_key: bytes
+    consortium_keys: dict[str, bytes]
+    consortium_active_kid: str
+    api_key_pepper: bytes
+    cursor_signing_key: bytes
+    tick_secret: bytes
+
+
+class KeyProvider(Protocol):
+    """Port for resolving cryptographic keyrings and signing secrets without tying callers to env vars."""
+
+    @property
+    def provider_name(self) -> str:
+        """Human/audit name of the key provider (e.g. 'env', 'vault', 'kms', 'static')."""
+        ...
+
+    def get_pii_keyring(self) -> AesGcmKeyring:
+        """Return active AES-256-GCM keyring (supporting historical keys for decryption)."""
+        ...
+
+    def get_consortium_hasher(self) -> ConsortiumHasher:
+        """Return consortium HMAC-SHA256 hasher."""
+        ...
+
+    def get_blind_index_key(self) -> bytes:
+        """Return 32-byte blind index HMAC key."""
+        ...
+
+    def get_api_key_pepper(self) -> bytes:
+        """Return 32-byte API key pepper."""
+        ...
+
+    def get_cursor_signing_key(self) -> bytes:
+        """Return 32-byte cursor HMAC key."""
+        ...
+
+    def get_tick_secret(self) -> bytes:
+        """Return 32-byte internal tick HMAC key."""
+        ...
+
+
+class StaticKeyProvider:
+    """In-memory KeyProvider backed by validated ResolvedKeyMaterial (for tests or pre-resolved keys)."""
+
+    def __init__(self, material: ResolvedKeyMaterial, *, provider_name: str = "static") -> None:
+        self._material = material
+        self._provider_name = provider_name
+        self._pii_keyring = AesGcmKeyring(material.pii_keys, material.pii_active_kid)
+        self._consortium_hasher = ConsortiumHasher(
+            material.consortium_keys,
+            material.consortium_active_kid,
+        )
+        for field_name, key_bytes in (
+            ("blind_index_key", material.blind_index_key),
+            ("api_key_pepper", material.api_key_pepper),
+            ("cursor_signing_key", material.cursor_signing_key),
+            ("tick_secret", material.tick_secret),
+        ):
+            if len(key_bytes) != _AES_KEY_LEN:
+                msg = f"{field_name} must be 32 bytes"
+                raise ValueError(msg)
+
+    @property
+    def provider_name(self) -> str:
+        return self._provider_name
+
+    def get_pii_keyring(self) -> AesGcmKeyring:
+        return self._pii_keyring
+
+    def get_consortium_hasher(self) -> ConsortiumHasher:
+        return self._consortium_hasher
+
+    def get_blind_index_key(self) -> bytes:
+        return self._material.blind_index_key
+
+    def get_api_key_pepper(self) -> bytes:
+        return self._material.api_key_pepper
+
+    def get_cursor_signing_key(self) -> bytes:
+        return self._material.cursor_signing_key
+
+    def get_tick_secret(self) -> bytes:
+        return self._material.tick_secret

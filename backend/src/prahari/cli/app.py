@@ -8,19 +8,14 @@ from uuid import UUID
 import typer
 from sqlalchemy import select, text
 
+from prahari.adapters.crypto import build_key_provider
 from prahari.adapters.db import tables
 from prahari.adapters.db.engine import create_db_engine
 from prahari.adapters.db.repositories.auth_repo import PostgresAuthRepository
-from prahari.adapters.db.repositories.cases_repo import PostgresCasesRepository
-from prahari.adapters.db.repositories.consortium_repo import PostgresConsortiumRepository
-from prahari.adapters.db.repositories.holds_repo import PostgresHoldsRepository
 from prahari.adapters.db.repositories.ingest_repo import PostgresIngestRepository
 from prahari.adapters.db.repositories.investigator_repo import PostgresInvestigatorRepository
-from prahari.adapters.db.repositories.trace_repo import PostgresTraceRepository
-from prahari.adapters.db.repositories.workers_repo import PostgresJobQueueRepository
 from prahari.adapters.db.uow import platform_tx
 from prahari.adapters.features.postgres_store import PostgresFeatureStore
-from prahari.adapters.notify.webhook import WebhookSender
 from prahari.application.admin_auth import IssueApiClientInput, issue_api_client
 from prahari.application.ingest.seeder import (
     SeedBankConfig,
@@ -28,13 +23,12 @@ from prahari.application.ingest.seeder import (
     seed_bank_through_ingest,
 )
 from prahari.application.ingest.service import IngestService
+from prahari.application.key_rotation import rotate_pii_keys
 from prahari.application.retention import run_archive_dry_run
 from prahari.application.scenarios.runner import SCENARIO_NAMES, run_named_scenario
 from prahari.core.clock import SystemClock
-from prahari.core.crypto import AesGcmKeyring
 from prahari.settings import get_settings
-from prahari.workers.handlers.builtin import WorkerDeps, build_default_handlers
-from prahari.workers.runner import WorkerRuntime
+from prahari.workers.bootstrap import WorkerRepoOverrides, build_worker_runtime
 
 app = typer.Typer(name="prahari", help="PRAHARI operations and developer CLI.", no_args_is_help=True)
 api_client_app = typer.Typer(name="api-client", help="Manage API machine clients.", no_args_is_help=True)
@@ -84,6 +78,7 @@ async def _create_api_client_async(
             repo=repo,
             settings=settings,
             clock=SystemClock(),
+            key_provider=build_key_provider(settings),
             params=IssueApiClientInput(
                 tenant_id=tenant_id,
                 name=name,
@@ -147,6 +142,7 @@ async def _seed_bank_async(
             repo=PostgresIngestRepository(engine),
             settings=settings,
             clock=SystemClock(),
+            key_provider=build_key_provider(settings),
         )
         return await seed_bank_through_ingest(
             service=svc,
@@ -180,32 +176,12 @@ async def _run_worker_async(*, once: bool) -> None:
     settings = get_settings()
     engine = create_db_engine(settings, worker=True)
     clock = SystemClock()
-    repo = PostgresJobQueueRepository(engine)
-    holds_repo = PostgresHoldsRepository(
-        engine=engine,
-        keyring=AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID),
-        cursor_signing_key=settings.cursor_signing_key_bytes,
-    )
-    handlers = build_default_handlers(
-        WorkerDeps(
-            clock=clock,
-            feature_store=PostgresFeatureStore(engine),
-            cases_repo=PostgresCasesRepository(
-                engine,
-                cursor_signing_key=settings.cursor_signing_key_bytes,
-            ),
-            holds_repo=holds_repo,
-            trace_repo=PostgresTraceRepository(
-                engine,
-                keyring=AesGcmKeyring(settings.pii_keys, settings.PII_ACTIVE_KID),
-            ),
-            consortium_repo=PostgresConsortiumRepository(engine),
-            webhook_sender=WebhookSender(env=settings.ENV),
-        )
-    )
-    runtime = WorkerRuntime(repo=repo, clock=clock, handlers=handlers)
-    runtime.register_sweeper(
-        lambda ts: holds_repo.sweep_due_holds(now=ts, limit=max(settings.WORKER_BATCH_SIZE, 50))
+    runtime = build_worker_runtime(
+        settings,
+        worker_engine=engine,
+        clock=clock,
+        feature_store=PostgresFeatureStore(engine),
+        overrides=WorkerRepoOverrides(key_provider=build_key_provider(settings)),
     )
     try:
         if once:
@@ -350,3 +326,34 @@ def archive_command(
 
     cats = asyncio.run(_run())
     typer.echo(f"archive_dry_run=true categories={cats}")
+
+
+@app.command("rotate-keys")
+def rotate_keys_command(
+    tenant: str | None = typer.Option(None, "--tenant", help="Optional tenant UUID to scope rotation"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Inspect historical keys without updating rows"),
+) -> None:
+    """Re-encrypt historical AES-256-GCM PII blobs into the active key id."""
+
+    async def _run() -> tuple[int, int, int, str]:
+        settings = get_settings()
+        provider = build_key_provider(settings)
+        keyring = provider.get_pii_keyring()
+        engine = create_db_engine(settings, worker=True)
+        try:
+            rep = await rotate_pii_keys(
+                engine,
+                keyring=keyring,
+                clock=SystemClock(),
+                tenant_id=UUID(tenant) if tenant else None,
+                dry_run=dry_run,
+            )
+            return rep.tenants_processed, rep.rows_scanned, rep.fields_rewrapped, rep.target_kid
+        finally:
+            await engine.dispose()
+
+    tenants, scanned, rewrapped, target_kid = asyncio.run(_run())
+    typer.echo(
+        f"target_kid={target_kid} dry_run={str(dry_run).lower()} "
+        f"tenants={tenants} rows_scanned={scanned} fields_rewrapped={rewrapped}"
+    )
