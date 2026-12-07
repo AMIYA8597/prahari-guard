@@ -1,0 +1,132 @@
+{
+  "model_name": "payer_app_risk",
+  "model_version": "payer-lgbm-v1",
+  "model_type": "LIGHTGBM",
+  "kind": "PAYER_APP",
+  "dataset_version": "scamworld-payer-s42",
+  "feature_schema_version": "fs-2",
+  "training_code_commit": "8183045",
+  "training_config": {
+    "objective": "binary",
+    "metric": "average_precision",
+    "n_estimators": 300,
+    "learning_rate": 0.05,
+    "num_leaves": 31,
+    "max_depth": 6,
+    "min_child_samples": 25,
+    "subsample": 0.85,
+    "colsample_bytree": 0.85,
+    "reg_alpha": 0.5,
+    "reg_lambda": 1.0,
+    "is_unbalance": false,
+    "scale_pos_weight": 69.4043,
+    "early_stopping_rounds": 30,
+    "random_state": 42,
+    "n_jobs": 4,
+    "monotonic_features": [
+      "amount_z_score",
+      "amount_to_30d_daily_median_ratio",
+      "first_time_payee",
+      "out_count_1h",
+      "liquidity_event_72h",
+      "session_on_active_call",
+      "session_screen_share_active",
+      "session_remote_access_app"
+    ],
+    "cal_comparison": {
+      "uncalibrated": {
+        "brier": 0.00936723626759338,
+        "ece": 0.009054286378095064
+      },
+      "isotonic": {
+        "brier": 0.005832936546446033,
+        "ece": 2.5415350291736357e-18
+      },
+      "sigmoid": {
+        "brier": 0.006673245137347337,
+        "ece": 0.004278530162087685
+      }
+    }
+  },
+  "random_seed": 42,
+  "training_timestamp": "2026-12-05T05:40:29.459356Z",
+  "train_period": "2026-11-01T00:36:00+00:00..2026-11-17T09:06:19.997569+00:00",
+  "val_period": "2026-11-17T09:06:33.695351+00:00..2026-11-21T10:23:05.530284+00:00",
+  "test_period": "2026-11-24T07:35:04.521998+00:00..2026-11-28T18:40:00+00:00",
+  "metrics": {
+    "n_samples": 3309.0,
+    "n_positives": 26.0,
+    "positive_rate": 0.007857358718646117,
+    "threshold": 0.99,
+    "pr_auc": 0.9849906481670407,
+    "roc_auc": 0.9999238501370697,
+    "precision": 1.0,
+    "recall": 0.6538461538461539,
+    "f1": 0.7906976744186046,
+    "brier_score": 0.0006817723637776843,
+    "ece": 0.002029656322538909,
+    "fp_per_1k_legit": 0.0,
+    "customer_friction_rate": 0.0,
+    "recall_at_0_5pct_budget": 0.6538461538461539,
+    "recall_at_1pct_budget": 1.0,
+    "recall_at_2pct_budget": 1.0,
+    "recall_at_5pct_budget": 1.0,
+    "recall_at_1pct_fpr": 1.0,
+    "precision_at_25": 0.96,
+    "precision_at_50": 0.52,
+    "simulated_scams_intercepted": 17.0,
+    "legitimate_payments_interrupted": 0.0,
+    "hard_negative_count": 897.0,
+    "hard_negative_fp_count": 0.0,
+    "hard_negative_fpr": 0.0,
+    "synthetic_scam_inr_intercepted": 748613.09,
+    "synthetic_fp_inr_interrupted": 0.0
+  },
+  "calibration": {
+    "calibrator_version": "payer-lgbm-v1-cal-1",
+    "method": "isotonic",
+    "calibration_dataset": "scamworld-payer-s42",
+    "calibration_timestamp": "2026-12-05T05:40:28.805926Z",
+    "brier_score": 0.005832936546446033,
+    "ece": 2.5415350291736357e-18,
+    "calibrator_artifact_path": "D:\\work\\prahari-Guard\\ai\\artifacts\\calibrators\\payer-lgbm-v1_calibrator.json",
+    "calibrator_sha256": "81e31f80958dcf86077971f478e947da80da23b0b2f5fdd24a8e9b5bc815afb1"
+  },
+  "thresholds": [
+    {
+      "profile_name": "research_f1_opt",
+      "threshold": 0.99,
+      "rationale": "Validation F1-optimal threshold (val F1=0.746)",
+      "alert_budget": null,
+      "expected_fp_per_1k": null
+    },
+    {
+      "profile_name": "alert_budget",
+      "threshold": 0.1765,
+      "rationale": "Top 2.0% review capacity budget on validation split",
+      "alert_budget": 0.02,
+      "expected_fp_per_1k": null
+    },
+    {
+      "profile_name": "low_fp_tolerance",
+      "threshold": 0.1765,
+      "rationale": "Targeted <= 5.0 false positives per 1,000 legitimate transactions",
+      "alert_budget": null,
+      "expected_fp_per_1k": 5.0
+    }
+  ],
+  "artifact_path": "D:\\work\\prahari-Guard\\ai\\artifacts\\models\\payer-lgbm-v1.lgbm.json",
+  "artifact_sha256": "e11d8218e57d43c5b2e9cfa0fc910fe6896485b3619abff41fb24bac383aa279",
+  "onnx_artifact_path": "D:\\work\\prahari-Guard\\ai\\artifacts\\models\\payer-lgbm-v1.onnx",
+  "onnx_artifact_sha256": "83059c3a2013335aa6266f22ac6d6ee6197062ad4180304ad7f44bdb0f7b01fb",
+  "inference_requirements": {
+    "onnx_max_abs_diff": 8.059413359603963e-8,
+    "n_features": 47
+  },
+  "leakage_checks_passed": true,
+  "model_card_path": "docs/MODEL_CARD.md",
+  "approval_state": "CALIBRATED",
+  "approved_by": null,
+  "approved_at": null,
+  "rollback_from_version": null
+}

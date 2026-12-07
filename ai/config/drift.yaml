@@ -1,0 +1,28 @@
+drift_version: drift-v1
+psi_thresholds:
+  watch: 0.10
+  degraded: 0.20
+  critical: 0.30
+ks_alpha: 0.01
+pr_auc_drop_thresholds:
+  watch: 0.03
+  degraded: 0.07
+  critical: 0.12
+calibration_ece_thresholds:
+  watch: 0.05
+  degraded: 0.08
+  critical: 0.12
+monitored_payer_features:
+  - amount_paise
+  - amount_z_score
+  - out_count_1h
+  - out_count_24h
+  - first_time_payee
+  - payee_account_age_days
+monitored_mule_features:
+  - account_age_days
+  - credits_24h_count
+  - distinct_payers_24h
+  - pass_through_ratio_1h
+  - median_dwell_minutes
+  - declared_ratio_30d

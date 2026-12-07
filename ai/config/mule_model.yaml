@@ -1,0 +1,33 @@
+model_name: payee_mule_risk
+model_version: mule-hybrid-v1
+feature_schema_version: mule-features-v2
+baseline_schema_version: fs-1
+random_seed: 42
+mlflow_experiment: prahari-mule-detection
+
+split:
+  strategy: temporal_entity_disjoint
+  train_fraction: 0.60
+  val_fraction: 0.15
+  cal_fraction: 0.10
+  test_fraction: 0.15
+
+xgboost:
+  objective: binary:logistic
+  eval_metric: aucpr
+  n_estimators: 300
+  learning_rate: 0.05
+  max_depth: 5
+  min_child_weight: 5
+  subsample: 0.85
+  colsample_bytree: 0.85
+  reg_alpha: 0.5
+  reg_lambda: 1.5
+  early_stopping_rounds: 30
+  random_state: 42
+  n_jobs: 4
+  tree_method: hist
+
+alert_budget_experiments:
+  daily_top_fraction: 0.005
+  review_capacity_top_k: [25, 50, 100]

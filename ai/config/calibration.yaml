@@ -1,0 +1,11 @@
+calibration_version: cal-v1
+methods:
+  - isotonic
+  - sigmoid
+default_method: isotonic
+n_bins: 10
+min_calibration_samples: 50
+cross_validate_if_small: false
+subgroups:
+  - persona
+  - amount_bucket

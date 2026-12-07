@@ -1,0 +1,116 @@
+{
+  "model_name": "payee_mule_risk",
+  "model_version": "mule-xgb-tabular-v1",
+  "model_type": "XGBOOST",
+  "kind": "PAYEE_MULE",
+  "dataset_version": "scamworld-mule-s42",
+  "feature_schema_version": "mule-features-v2",
+  "training_code_commit": "8183045",
+  "training_config": {
+    "objective": "binary:logistic",
+    "eval_metric": "aucpr",
+    "n_estimators": 300,
+    "learning_rate": 0.04,
+    "max_depth": 4,
+    "min_child_weight": 3,
+    "subsample": 0.85,
+    "colsample_bytree": 0.85,
+    "reg_alpha": 0.5,
+    "reg_lambda": 1.5,
+    "early_stopping_rounds": 30,
+    "random_state": 42,
+    "n_jobs": 4,
+    "tree_method": "hist",
+    "scale_pos_weight": 11.6538,
+    "cal": {
+      "uncalibrated": {
+        "brier": 0.22078861669939787,
+        "ece": 0.3840465740197234
+      },
+      "isotonic": {
+        "brier": 0.0519631653511435,
+        "ece": 1.1757570226065026e-17
+      },
+      "sigmoid": {
+        "brier": 0.0758721045198287,
+        "ece": 0.000028741946305921307
+      }
+    }
+  },
+  "random_seed": 42,
+  "training_timestamp": "2026-12-05T05:40:54.831003Z",
+  "train_period": null,
+  "val_period": null,
+  "test_period": null,
+  "metrics": {
+    "n_samples": 109.0,
+    "n_positives": 9.0,
+    "positive_rate": 0.08256880733944955,
+    "threshold": 0.99,
+    "pr_auc": 0.7313965341488278,
+    "roc_auc": 0.9266666666666667,
+    "precision": 1.0,
+    "recall": 0.5555555555555556,
+    "f1": 0.7142857142857143,
+    "brier_score": 0.03298820806527706,
+    "ece": 0.04909677311542254,
+    "fp_per_1k_legit": 0.0,
+    "customer_friction_rate": 0.0,
+    "recall_at_0_5pct_budget": 0.1111111111111111,
+    "recall_at_1pct_budget": 0.2222222222222222,
+    "recall_at_2pct_budget": 0.3333333333333333,
+    "recall_at_5pct_budget": 0.6666666666666666,
+    "recall_at_1pct_fpr": 0.8888888888888888,
+    "precision_at_25": 0.36,
+    "precision_at_50": 0.18,
+    "simulated_scams_intercepted": 5.0,
+    "legitimate_payments_interrupted": 0.0,
+    "hard_negative_count": 5.0,
+    "hard_negative_fp_count": 0.0,
+    "hard_negative_fpr": 0.0
+  },
+  "calibration": {
+    "calibrator_version": "mule-xgb-tabular-v1-cal-1",
+    "method": "isotonic",
+    "calibration_dataset": "scamworld-mule-s42",
+    "calibration_timestamp": "2026-12-05T05:40:54.708378Z",
+    "brier_score": 0.0519631653511435,
+    "ece": 1.1757570226065026e-17,
+    "calibrator_artifact_path": "D:\\work\\prahari-Guard\\ai\\artifacts\\calibrators\\mule-xgb-tabular-v1_calibrator.json",
+    "calibrator_sha256": "64df1ce47baa390c46e1f226d5cddd7c7506b3d709e42405d85e82a136752f4a"
+  },
+  "thresholds": [
+    {
+      "profile_name": "research_f1_opt",
+      "threshold": 0.99,
+      "rationale": "Validation F1-optimal threshold (val F1=0.923)",
+      "alert_budget": null,
+      "expected_fp_per_1k": null
+    },
+    {
+      "profile_name": "alert_budget",
+      "threshold": 0.99,
+      "rationale": "Top 5.0% review capacity budget on validation split",
+      "alert_budget": 0.05,
+      "expected_fp_per_1k": null
+    },
+    {
+      "profile_name": "low_fp_tolerance",
+      "threshold": 0.1111,
+      "rationale": "Targeted <= 10.0 false positives per 1,000 legitimate transactions",
+      "alert_budget": null,
+      "expected_fp_per_1k": 10.0
+    }
+  ],
+  "artifact_path": "D:\\work\\prahari-Guard\\ai\\artifacts\\models\\mule-xgb-tabular-v1.xgb.json",
+  "artifact_sha256": "1de5b46ff60e62a5ea3429ee968c7e40b53bec595c4fbb445917a31d145bf297",
+  "onnx_artifact_path": null,
+  "onnx_artifact_sha256": null,
+  "inference_requirements": {},
+  "leakage_checks_passed": true,
+  "model_card_path": "docs/MODEL_CARD.md",
+  "approval_state": "CALIBRATED",
+  "approved_by": null,
+  "approved_at": null,
+  "rollback_from_version": null
+}

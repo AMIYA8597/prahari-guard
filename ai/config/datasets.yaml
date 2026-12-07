@@ -1,0 +1,39 @@
+version: "1.0.0"
+random_seed: 42
+datasets:
+  amlworld:
+    name: amlworld
+    description: "IBM Transactions for Anti Money Laundering (AMLworld) public synthetic benchmark"
+    paper_citation: "Altman et al., 'Realistic Synthetic Financial Transactions for Anti-Money Laundering Models', NeurIPS 2023"
+    licence: "CDLA-Sharing-1.0"
+    raw_dir: "ai/data/raw/amlworld"
+    processed_dir: "ai/data/processed/amlworld"
+    source_url: "https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml"
+    limitations:
+      - "Synthetic bank-transfer rails; does not natively represent Indian UPI/IMPS APP scam coercion."
+      - "Must not be used to claim real-world Indian bank accuracy."
+  paysim:
+    name: paysim
+    description: "PaySim synthetic mobile money transaction dataset"
+    paper_citation: "Lopez-Rojas et al., 'PaySim: A financial mobile money simulator for fraud detection', EMSS 2016"
+    licence: "CC BY-SA 4.0"
+    raw_dir: "ai/data/raw/paysim"
+    processed_dir: "ai/data/processed/paysim"
+    source_url: "https://www.kaggle.com/datasets/ealaxi/paysim1"
+    limitations:
+      - "Mobile-money transfer/cash-out simulation; lacks multi-hop bank mule device/VPA graph structure and APP session signals."
+      - "isFraud represents unauthorized/account-takeover style cash-out, NOT Indian APP social-engineering consent scams."
+  scamworld:
+    name: scamworld
+    description: "PRAHARI custom configurable UPI-style synthetic APP scam & mule-network ecosystem"
+    generator_version: "scamworld-v1.0.0"
+    licence: "Synthetic Internal (MIT / Repo)"
+    raw_dir: "ai/data/synthetic/scamworld"
+    processed_dir: "ai/data/processed/scamworld"
+    institutions: ["PRBA", "PRBB", "PRBC", "PRBD"]
+    default_seed: 42
+    default_days: 30
+    default_accounts: 600
+    limitations:
+      - "100% synthetic personas, fictional IFSC prefixes (PRBA..PRBD), and simulated coercion telemetry."
+      - "Evaluates leakage resistance, calibration, hard-negative discrimination, and relative model ablations."

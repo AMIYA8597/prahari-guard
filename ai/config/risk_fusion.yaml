@@ -1,0 +1,13 @@
+fusion_version: fusion-v1
+strategy: calibrated_hybrid
+weights:
+  payer: 0.55
+  beneficiary: 0.45
+beneficiary_max_age_hours: 24
+fallback:
+  payer_unavailable_score: 0.50
+  beneficiary_unavailable_score: null
+  stale_penalty: 0.05
+risk_bands:
+  medium: 0.35
+  high: 0.65

@@ -1,0 +1,41 @@
+graph_version: hetero-graph-v1
+random_seed: 42
+mlflow_experiment: prahari-graph-ml
+
+node_types:
+  - ACCOUNT
+  - DEVICE
+  - MOBILE_IDENTIFIER
+  - INSTITUTION
+
+edge_types:
+  - [ACCOUNT, TRANSFERRED_TO, ACCOUNT]
+  - [ACCOUNT, USED_DEVICE, DEVICE]
+  - [DEVICE, USED_BY_ACCOUNT, ACCOUNT]
+  - [ACCOUNT, SHARED_MOBILE_IDENTIFIER, MOBILE_IDENTIFIER]
+  - [MOBILE_IDENTIFIER, MOBILE_OF_ACCOUNT, ACCOUNT]
+  - [ACCOUNT, BELONGS_TO_INSTITUTION, INSTITUTION]
+  - [INSTITUTION, HAS_ACCOUNT, ACCOUNT]
+  - [ACCOUNT, RELATED_TO_ACCOUNT, ACCOUNT]
+
+graphsage:
+  hidden_channels: 64
+  out_channels: 32
+  num_layers: 2
+  aggr: mean
+  dropout: 0.2
+  lr: 0.003
+  weight_decay: 0.0001
+  epochs: 40
+  neighbor_fanout: [15, 10]
+
+gat:
+  hidden_channels: 32
+  out_channels: 32
+  heads: 4
+  num_layers: 2
+  dropout: 0.2
+  attention_dropout: 0.1
+  lr: 0.003
+  weight_decay: 0.0001
+  epochs: 40

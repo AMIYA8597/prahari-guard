@@ -1,0 +1,51 @@
+model_name: payer_app_risk
+model_version: payer-lgbm-v1
+feature_schema_version: fs-2
+baseline_schema_version: fs-1
+random_seed: 42
+mlflow_experiment: prahari-payer-app
+
+split:
+  strategy: temporal
+  train_fraction: 0.60
+  val_fraction: 0.15
+  cal_fraction: 0.10
+  test_fraction: 0.15
+
+lightgbm:
+  objective: binary
+  metric: average_precision
+  n_estimators: 300
+  learning_rate: 0.05
+  num_leaves: 31
+  max_depth: 6
+  min_child_samples: 30
+  subsample: 0.85
+  colsample_bytree: 0.85
+  reg_alpha: 0.5
+  reg_lambda: 1.0
+  is_unbalance: false
+  scale_pos_weight: auto
+  early_stopping_rounds: 30
+  random_state: 42
+  n_jobs: 4
+
+monotonic_constraints:
+  enabled: true
+  increasing_features:
+    - amount_z_score
+    - amount_to_30d_daily_median_ratio
+    - first_time_payee
+    - out_count_1h
+    - liquidity_event_72h
+    - session_on_active_call
+    - session_screen_share_active
+    - session_remote_access_app
+
+thresholds:
+  research_default: 0.50
+  alert_budget_1pct: auto_val_1pct
+  low_fp_tolerance: auto_val_fp_5_per_1k
+  risk_bands:
+    medium: 0.35
+    high: 0.65
