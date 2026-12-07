@@ -1,0 +1,204 @@
+"""Shared factory helpers and standalone runner for FeatureStore and WorkerRuntime."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+import signal
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+import structlog
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from prahari.adapters.crypto import build_key_provider
+from prahari.adapters.db.engine import create_db_engine
+from prahari.adapters.db.repositories.cases_repo import PostgresCasesRepository
+from prahari.adapters.db.repositories.consortium_repo import PostgresConsortiumRepository
+from prahari.adapters.db.repositories.holds_repo import PostgresHoldsRepository
+from prahari.adapters.db.repositories.trace_repo import PostgresTraceRepository
+from prahari.adapters.db.repositories.workers_repo import PostgresJobQueueRepository
+from prahari.adapters.features import (
+    InMemoryFeatureStore,
+    PostgresFeatureStore,
+    RedisFeatureStore,
+    ResilientFeatureStore,
+)
+from prahari.adapters.features.redis_client import create_redis_client
+from prahari.adapters.notify.webhook import WebhookSender
+from prahari.core.clock import Clock, SystemClock
+from prahari.core.crypto import KeyProvider
+from prahari.core.logging import configure_logging
+from prahari.ports.cases import CasesRepository
+from prahari.ports.consortium import ConsortiumRepository
+from prahari.ports.feature_store import FeatureStore
+from prahari.ports.holds import HoldsRepository
+from prahari.ports.trace import TraceRepository
+from prahari.ports.workers import JobQueueRepository
+from prahari.settings import Settings, get_settings
+from prahari.workers.handlers.builtin import WorkerDeps, build_default_handlers
+from prahari.workers.runtime import WorkerRuntime
+
+_LOG = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerRepoOverrides:
+    """Optional repository/client overrides for building a WorkerRuntime."""
+
+    worker_id: str = "worker-1"
+    key_provider: KeyProvider | None = None
+    job_queue_repo: JobQueueRepository | None = None
+    cases_repo: CasesRepository | None = None
+    holds_repo: HoldsRepository | None = None
+    trace_repo: TraceRepository | None = None
+    consortium_repo: ConsortiumRepository | None = None
+    webhook_sender: WebhookSender | None = None
+
+
+def build_feature_store(
+    settings: Settings,
+    *,
+    db_engine: AsyncEngine,
+    redis_client: Any = None,
+) -> FeatureStore:
+    """Construct the configured FeatureStore implementation."""
+    impl = settings.FEATURE_STORE_IMPL
+    if impl == "memory":
+        return InMemoryFeatureStore()
+    if impl == "postgres":
+        return PostgresFeatureStore(db_engine)
+    if impl == "redis":
+        return InMemoryFeatureStore() if redis_client is None else RedisFeatureStore(redis_client)
+    pg = PostgresFeatureStore(db_engine)
+    if redis_client is not None:
+        return ResilientFeatureStore(
+            primary=RedisFeatureStore(redis_client),
+            fallback=pg,
+            timeout_ms=settings.FEATURE_STORE_TIMEOUT_MS,
+        )
+    return pg
+
+
+def build_worker_runtime(
+    settings: Settings,
+    *,
+    worker_engine: AsyncEngine | None,
+    clock: Clock,
+    feature_store: FeatureStore,
+    overrides: WorkerRepoOverrides | None = None,
+) -> WorkerRuntime:
+    """Construct WorkerRuntime with Postgres repositories and due-hold sweeper."""
+    cfg_ovr = overrides or WorkerRepoOverrides()
+    kp = cfg_ovr.key_provider or build_key_provider(settings)
+    if cfg_ovr.job_queue_repo is not None:
+        repo = cfg_ovr.job_queue_repo
+    elif worker_engine is not None:
+        repo = PostgresJobQueueRepository(worker_engine)
+    else:
+        msg = "worker_engine is required when job_queue_repo is not supplied"
+        raise ValueError(msg)
+
+    resolved_cases = cfg_ovr.cases_repo or (
+        PostgresCasesRepository(
+            worker_engine,
+            cursor_signing_key=kp.get_cursor_signing_key(),
+        )
+        if worker_engine is not None
+        else None
+    )
+    keyring = kp.get_pii_keyring()
+    resolved_holds = cfg_ovr.holds_repo or (
+        PostgresHoldsRepository(
+            engine=worker_engine,
+            keyring=keyring,
+            cursor_signing_key=kp.get_cursor_signing_key(),
+        )
+        if worker_engine is not None
+        else None
+    )
+    resolved_trace = cfg_ovr.trace_repo or (
+        PostgresTraceRepository(
+            engine=worker_engine,
+            keyring=keyring,
+        )
+        if worker_engine is not None
+        else None
+    )
+    resolved_consortium = cfg_ovr.consortium_repo or (
+        PostgresConsortiumRepository(worker_engine) if worker_engine is not None else None
+    )
+    resolved_sender = cfg_ovr.webhook_sender or WebhookSender(env=settings.ENV)
+
+    handlers = build_default_handlers(
+        WorkerDeps(
+            clock=clock,
+            feature_store=feature_store,
+            cases_repo=resolved_cases,
+            holds_repo=resolved_holds,
+            trace_repo=resolved_trace,
+            consortium_repo=resolved_consortium,
+            webhook_sender=resolved_sender,
+        )
+    )
+    runtime = WorkerRuntime(
+        repo=repo,
+        clock=clock,
+        handlers=handlers,
+        worker_id=cfg_ovr.worker_id,
+    )
+
+    if resolved_holds is not None:
+
+        async def _sweep_holds(ts: datetime) -> int:
+            return await resolved_holds.sweep_due_holds(
+                now=ts,
+                limit=max(settings.WORKER_BATCH_SIZE, 50),
+            )
+
+        runtime.register_sweeper(_sweep_holds)
+    return runtime
+
+
+async def run_standalone_worker() -> None:
+    """Run the standalone Postgres/Redis worker loop until SIGINT/SIGTERM."""
+    cfg = get_settings()
+    configure_logging(cfg.LOG_LEVEL)
+    worker_engine = create_db_engine(cfg, worker=True)
+    redis_client = create_redis_client(cfg) if cfg.REDIS_URL is not None else None
+    clock = SystemClock()
+    feature_store = build_feature_store(cfg, db_engine=worker_engine, redis_client=redis_client)
+    worker_id = f"worker-{os.getpid()}"
+    runtime = build_worker_runtime(
+        cfg,
+        worker_engine=worker_engine,
+        clock=clock,
+        feature_store=feature_store,
+        overrides=WorkerRepoOverrides(worker_id=worker_id),
+    )
+
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(sig, stop_event.set)
+
+    _LOG.info(
+        "standalone_worker_started",
+        worker_id=worker_id,
+        poll_interval_ms=cfg.WORKER_POLL_INTERVAL_MS,
+        batch_size=cfg.WORKER_BATCH_SIZE,
+    )
+    try:
+        await runtime.run_forever(
+            stop_event=stop_event,
+            poll_interval_seconds=cfg.WORKER_POLL_INTERVAL_MS / 1000.0,
+            batch_size=cfg.WORKER_BATCH_SIZE,
+        )
+    finally:
+        if redis_client is not None:
+            await redis_client.aclose()
+        await worker_engine.dispose()
+        _LOG.info("standalone_worker_stopped", worker_id=worker_id)

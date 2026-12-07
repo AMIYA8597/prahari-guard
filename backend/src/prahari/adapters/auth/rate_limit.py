@@ -7,8 +7,13 @@ import math
 from typing import Any
 
 from redis.asyncio import Redis
+from redis.exceptions import NoScriptError
 
+from prahari.core.logging import get_logger
+from prahari.core.metrics import FEATURE_STORE_ERRORS_TOTAL
 from prahari.ports.auth import RateLimitDecision
+
+_logger = get_logger(__name__)
 
 _GCRA_LUA = """
 local key = KEYS[1]
@@ -17,23 +22,26 @@ local emission = tonumber(ARGV[2])
 local burst_tol = tonumber(ARGV[3])
 local burst_cap = tonumber(ARGV[4])
 local ttl_sec = tonumber(ARGV[5])
+if now == nil or emission == nil or burst_tol == nil or burst_cap == nil or ttl_sec == nil then
+  return redis.error_reply("ERR invalid gcra args")
+end
 
 local raw = redis.call('GET', key)
 local tat = now
 if raw then
-  tat = tonumber(raw)
+  tat = tonumber(raw) or now
 end
 local new_tat = math.max(tat, now) + emission
 local diff = new_tat - now
-if diff > burst_tol then
-  local retry_after = math.ceil(diff - burst_tol)
-  local reset_after = math.ceil(math.max(0, tat - now))
+if diff > burst_tol + 1e-9 then
+  local retry_after = math.max(1, math.ceil(diff - burst_tol))
+  local reset_after = math.max(1, math.ceil(math.max(0, tat - now)))
   return {0, 0, reset_after, retry_after}
 end
-redis.call('SET', key, tostring(new_tat), 'EX', ttl_sec)
+redis.call('SET', key, string.format('%.9f', new_tat), 'EX', math.max(1, math.floor(ttl_sec)))
 local used = diff / emission
 local remaining = math.max(0, math.floor(burst_cap - used + 1e-9))
-local reset_after = math.ceil(diff)
+local reset_after = math.max(1, math.ceil(diff))
 return {1, remaining, reset_after, 0}
 """
 
@@ -70,6 +78,7 @@ class InMemoryGcraRateLimiter:
                     remaining=0,
                     reset_seconds=reset_after,
                     retry_after_seconds=retry_after,
+                    source="memory_fallback",
                 )
             self._tats[key] = new_tat
             remaining = max(0, math.floor(burst - (diff / emission) + 1e-9))
@@ -80,16 +89,40 @@ class InMemoryGcraRateLimiter:
                 remaining=remaining,
                 reset_seconds=reset_after,
                 retry_after_seconds=0,
+                source="memory_fallback",
             )
 
 
 class RedisGcraRateLimiter:
-    """Redis Lua GCRA rate limiter with transparent in-memory fallback."""
+    """Distributed Redis Lua GCRA rate limiter with explicit fallback or fail-closed mode."""
 
-    def __init__(self, redis_client: Redis | None, fallback: InMemoryGcraRateLimiter) -> None:
+    def __init__(
+        self,
+        redis_client: Redis | None,
+        fallback: InMemoryGcraRateLimiter,
+        *,
+        timeout_seconds: float = 0.25,
+        fail_closed: bool = False,
+    ) -> None:
         self._redis = redis_client
         self._fallback = fallback
+        self._timeout_seconds = max(0.02, timeout_seconds)
+        self._fail_closed = fail_closed
         self._sha: str | None = None
+
+    async def _load_sha(self, redis_client: Redis) -> str:
+        loaded = await redis_client.script_load(_GCRA_LUA)
+        sha = loaded.decode("utf-8") if isinstance(loaded, bytes) else str(loaded)
+        self._sha = sha
+        return sha
+
+    async def _eval_gcra(self, redis_client: Redis, key: str, args: list[Any]) -> Any:
+        sha = self._sha or await self._load_sha(redis_client)
+        try:
+            return await redis_client.evalsha(sha, 1, key, *args)
+        except NoScriptError:
+            sha = await self._load_sha(redis_client)
+            return await redis_client.evalsha(sha, 1, key, *args)
 
     async def check(
         self,
@@ -101,6 +134,15 @@ class RedisGcraRateLimiter:
         now_seconds: float,
     ) -> RateLimitDecision:
         if self._redis is None:
+            if self._fail_closed:
+                return RateLimitDecision(
+                    allowed=False,
+                    limit=burst,
+                    remaining=0,
+                    reset_seconds=1,
+                    retry_after_seconds=1,
+                    source="memory_fallback",
+                )
             return await self._fallback.check(
                 principal_key=principal_key,
                 route_class=route_class,
@@ -108,15 +150,15 @@ class RedisGcraRateLimiter:
                 burst=burst,
                 now_seconds=now_seconds,
             )
+
         emission = 1.0 / max(rate_per_sec, 1)
         burst_tol = burst * emission
         ttl_sec = max(1, math.ceil(burst_tol) + 5)
         key = f"rl:{route_class}:{principal_key}"
         args: list[Any] = [now_seconds, emission, burst_tol, burst, ttl_sec]
         try:
-            if self._sha is None:
-                self._sha = str(await self._redis.script_load(_GCRA_LUA))
-            raw = await self._redis.evalsha(self._sha, 1, key, *args)
+            async with asyncio.timeout(self._timeout_seconds):
+                raw = await self._eval_gcra(self._redis, key, args)
             allowed_int, remaining, reset_sec, retry_sec = (int(x) for x in raw)
             return RateLimitDecision(
                 allowed=allowed_int == 1,
@@ -124,9 +166,21 @@ class RedisGcraRateLimiter:
                 remaining=remaining,
                 reset_seconds=max(1, reset_sec),
                 retry_after_seconds=max(0, retry_sec),
+                source="redis",
             )
-        except Exception:
+        except Exception as exc:
             self._sha = None
+            FEATURE_STORE_ERRORS_TOTAL.labels(impl="rate_limit_redis").inc()
+            _logger.warning("redis_rate_limit_fallback", error=type(exc).__name__)
+            if self._fail_closed:
+                return RateLimitDecision(
+                    allowed=False,
+                    limit=burst,
+                    remaining=0,
+                    reset_seconds=1,
+                    retry_after_seconds=1,
+                    source="memory_fallback",
+                )
             return await self._fallback.check(
                 principal_key=principal_key,
                 route_class=route_class,

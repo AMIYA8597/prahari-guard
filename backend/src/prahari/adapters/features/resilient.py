@@ -64,17 +64,19 @@ class ResilientFeatureStore:
         )
 
     async def record_payment_attempt(self, event: PaymentAttemptEvent) -> None:
-        """Best-effort attempt propagation across primary/fallback."""
+        """Best-effort timeout-bounded attempt propagation across primary/fallback."""
         try:
-            await self._primary.record_payment_attempt(event)
+            async with asyncio.timeout(self._timeout_seconds):
+                await self._primary.record_payment_attempt(event)
         except Exception as exc:
             FEATURE_STORE_ERRORS_TOTAL.labels(impl="primary_write").inc()
             _LOG.warning("feature_store_attempt_write_failed", error=type(exc).__name__)
 
     async def record_payment_executed(self, event: PaymentExecutedEvent) -> None:
-        """Best-effort executed update propagation."""
+        """Best-effort timeout-bounded executed update propagation."""
         try:
-            await self._primary.record_payment_executed(event)
+            async with asyncio.timeout(self._timeout_seconds):
+                await self._primary.record_payment_executed(event)
         except Exception as exc:
             FEATURE_STORE_ERRORS_TOTAL.labels(impl="primary_write").inc()
             _LOG.warning("feature_store_executed_write_failed", error=type(exc).__name__)

@@ -13,8 +13,22 @@
 --   3: payee_net_id_hex (may be empty string)
 
 local now_ms = tonumber(ARGV[1])
+if now_ms == nil then
+    return redis.error_reply("ERR invalid now_ms")
+end
 local payee_bidx_hex = ARGV[2] or ""
 local payee_net_id_hex = ARGV[3] or ""
+
+local function safe_decode(raw)
+    if not raw then
+        return nil
+    end
+    local ok, decoded = pcall(cjson.decode, raw)
+    if not ok or type(decoded) ~= "table" then
+        return nil
+    end
+    return decoded
+end
 
 local cutoff_1h = now_ms - 3600000
 local cutoff_24h = now_ms - 86400000
@@ -28,16 +42,13 @@ local out_sum_24h = 0
 
 local zitems = redis.call("ZRANGEBYSCORE", KEYS[1], cutoff_24h, now_ms, "WITHSCORES")
 for i = 1, #zitems, 2 do
-    local member = zitems[i]
+    local member = tostring(zitems[i])
     local score = tonumber(zitems[i + 1])
-    local sep = string.find(member, ":", 1, true)
-    local amt = 0
-    if sep ~= nil then
-        amt = tonumber(string.sub(member, sep + 1)) or 0
-    end
+    local amt_str = string.match(member, ":(-?%d+)$")
+    local amt = tonumber(amt_str) or 0
     out_count_24h = out_count_24h + 1
     out_sum_24h = out_sum_24h + amt
-    if score >= cutoff_1h then
+    if score ~= nil and score >= cutoff_1h then
         out_count_1h = out_count_1h + 1
         out_sum_1h = out_sum_1h + amt
     end
@@ -109,13 +120,13 @@ local payee_whitelisted_effective = false
 
 if payee_bidx_hex ~= "" then
     local edge_raw = redis.call("HGET", KEYS[4], payee_bidx_hex)
-    if edge_raw then
-        local edge = cjson.decode(edge_raw)
-        if edge["payment_count"] ~= nil then
+    local edge = safe_decode(edge_raw)
+    if edge ~= nil then
+        if edge["payment_count"] ~= nil and edge["payment_count"] ~= cjson.null then
             payee_payment_count = tonumber(edge["payment_count"]) or 0
             first_time_payee = (payee_payment_count == 0)
         end
-        if edge["total_paise"] ~= nil then
+        if edge["total_paise"] ~= nil and edge["total_paise"] ~= cjson.null then
             payee_total_paise = tonumber(edge["total_paise"]) or 0
         end
         if edge["whitelist_effective_ms"] ~= nil and edge["whitelist_effective_ms"] ~= cjson.null then
@@ -134,8 +145,8 @@ local payee_verified_merchant = false
 
 if payee_bidx_hex ~= "" then
     local mule_raw = redis.call("HGET", KEYS[5], payee_bidx_hex)
-    if mule_raw then
-        local mule = cjson.decode(mule_raw)
+    local mule = safe_decode(mule_raw)
+    if mule ~= nil then
         if mule["score"] ~= nil and mule["score"] ~= cjson.null then
             payee_local_mule_score = tonumber(mule["score"])
         end
@@ -164,8 +175,8 @@ if payee_net_id_hex ~= "" then
         payee_consortium_level = tostring(c_val)
     end
     local m_raw = redis.call("HGET", KEYS[7], payee_net_id_hex)
-    if m_raw then
-        local mob = cjson.decode(m_raw)
+    local mob = safe_decode(m_raw)
+    if mob ~= nil then
         if mob["level"] ~= nil and mob["level"] ~= cjson.null then
             local exp_ms = mob["expires_at_ms"]
             if exp_ms == nil or exp_ms == cjson.null or tonumber(exp_ms) >= now_ms then

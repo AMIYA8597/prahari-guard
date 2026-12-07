@@ -13,7 +13,7 @@ from redis.asyncio import Redis
 from redis.exceptions import NoScriptError
 
 from prahari.domain.features.schema import FeatureSchemaFs1, MuleFeatureVector
-from prahari.domain.features.streaming import MS_PER_DAY, Welford, hour_bucket_utc
+from prahari.domain.features.streaming import MS_PER_DAY, hour_bucket_utc
 from prahari.ports.feature_store import (
     FeatureReadQuery,
     FeatureReadResult,
@@ -25,16 +25,64 @@ _LUA_PATH = Path(__file__).with_name("lua") / "features_v1.lua"
 _FEATURES_LUA: str = _LUA_PATH.read_text(encoding="utf-8")
 
 _RECORD_ATTEMPT_LUA = """
-redis.call("ZADD", KEYS[1], ARGV[1], ARGV[2])
-redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", ARGV[3])
+local at_ms = tonumber(ARGV[1])
+local cutoff_24h = tonumber(ARGV[3])
+local bucket = tonumber(ARGV[4])
+local amount_paise = tonumber(ARGV[5])
+if at_ms == nil or cutoff_24h == nil or bucket == nil or amount_paise == nil then
+    return redis.error_reply("ERR invalid attempt args")
+end
+redis.call("ZADD", KEYS[1], at_ms, ARGV[2])
+redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", cutoff_24h)
 redis.call("EXPIRE", KEYS[1], 90000)
 
 redis.call("HINCRBY", KEYS[2], "c:" .. ARGV[4], 1)
-redis.call("HINCRBY", KEYS[2], "s:" .. ARGV[4], tonumber(ARGV[5]))
+redis.call("HINCRBY", KEYS[2], "s:" .. ARGV[4], math.floor(amount_paise))
 if ARGV[6] == "1" then
     redis.call("HINCRBY", KEYS[2], "np:" .. ARGV[4], 1)
 end
 redis.call("EXPIRE", KEYS[2], 691200)
+return 1
+"""
+
+_RECORD_EXECUTED_LUA = """
+local x = tonumber(ARGV[1])
+local payee_bidx_hex = ARGV[2] or ""
+local amount_paise = tonumber(ARGV[3])
+local at_ms = tonumber(ARGV[4])
+if x == nil or amount_paise == nil or at_ms == nil or payee_bidx_hex == "" then
+    return redis.error_reply("ERR invalid executed args")
+end
+
+local n = tonumber(redis.call("HGET", KEYS[1], "n")) or 0
+local mean = tonumber(redis.call("HGET", KEYS[1], "mean")) or 0.0
+local m2 = tonumber(redis.call("HGET", KEYS[1], "m2")) or 0.0
+local n1 = n + 1
+local delta = x - mean
+local mean1 = mean + (delta / n1)
+local delta2 = x - mean1
+local m2_1 = m2 + (delta * delta2)
+redis.call(
+    "HSET", KEYS[1],
+    "n", tostring(n1),
+    "mean", string.format("%.17g", mean1),
+    "m2", string.format("%.17g", m2_1)
+)
+redis.call("EXPIRE", KEYS[1], 7776000)
+
+local raw_edge = redis.call("HGET", KEYS[2], payee_bidx_hex)
+local edge = {}
+if raw_edge then
+    local ok, decoded = pcall(cjson.decode, raw_edge)
+    if ok and type(decoded) == "table" then
+        edge = decoded
+    end
+end
+edge["payment_count"] = (tonumber(edge["payment_count"]) or 0) + 1
+edge["total_paise"] = (tonumber(edge["total_paise"]) or 0) + math.floor(amount_paise)
+edge["last_paid_ms"] = at_ms
+redis.call("HSET", KEYS[2], payee_bidx_hex, cjson.encode(edge))
+redis.call("EXPIRE", KEYS[2], 7776000)
 return 1
 """
 
@@ -60,20 +108,28 @@ class RedisFeatureStore:
 
     def __init__(self, client: Redis) -> None:
         self._redis = client
-        self._eval_sha: str | None = None
-        self._attempt_sha: str | None = None
+        self._shas: dict[str, str] = {}
 
-    async def _ensure_loaded(self) -> str:
-        if self._eval_sha is None:
-            sha = await self._redis.script_load(_FEATURES_LUA)
-            self._eval_sha = sha.decode() if isinstance(sha, bytes) else str(sha)
-        return self._eval_sha
-
-    async def _ensure_attempt_loaded(self) -> str:
-        if self._attempt_sha is None:
-            sha = await self._redis.script_load(_RECORD_ATTEMPT_LUA)
-            self._attempt_sha = sha.decode() if isinstance(sha, bytes) else str(sha)
-        return self._attempt_sha
+    async def _eval_lua(
+        self,
+        *,
+        name: str,
+        script: str,
+        keys: list[str],
+        args: list[str],
+    ) -> Any:
+        sha = self._shas.get(name)
+        if sha is None:
+            loaded = await self._redis.script_load(script)
+            sha = loaded.decode() if isinstance(loaded, bytes) else str(loaded)
+            self._shas[name] = sha
+        try:
+            return await self._redis.evalsha(sha, len(keys), *keys, *args)
+        except NoScriptError:
+            loaded = await self._redis.script_load(script)
+            sha = loaded.decode() if isinstance(loaded, bytes) else str(loaded)
+            self._shas[name] = sha
+            return await self._redis.evalsha(sha, len(keys), *keys, *args)
 
     def _keys_for_read(self, tenant_id: UUID, payer_account_id: UUID) -> list[str]:
         t = str(tenant_id)
@@ -98,13 +154,12 @@ class RedisFeatureStore:
             query.payee_net_id.hex() if query.payee_net_id else "",
         ]
 
-        sha = await self._ensure_loaded()
-        try:
-            raw = await self._redis.evalsha(sha, len(keys), *keys, *args)
-        except NoScriptError:
-            self._eval_sha = None
-            sha = await self._ensure_loaded()
-            raw = await self._redis.evalsha(sha, len(keys), *keys, *args)
+        raw = await self._eval_lua(
+            name="features_v1",
+            script=_FEATURES_LUA,
+            keys=keys,
+            args=args,
+        )
 
         text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
         data: dict[str, Any] = json.loads(text)
@@ -154,43 +209,25 @@ class RedisFeatureStore:
             str(event.amount_paise),
             "1" if event.is_new_payee else "0",
         ]
-        sha = await self._ensure_attempt_loaded()
-        try:
-            await self._redis.evalsha(sha, len(keys), *keys, *args)
-        except NoScriptError:
-            self._attempt_sha = None
-            sha = await self._ensure_attempt_loaded()
-            await self._redis.evalsha(sha, len(keys), *keys, *args)
+        await self._eval_lua(
+            name="record_attempt",
+            script=_RECORD_ATTEMPT_LUA,
+            keys=keys,
+            args=args,
+        )
 
     async def record_payment_executed(self, event: PaymentExecutedEvent) -> None:
-        """Update Welford hash and payee edge entry in Redis."""
+        """Atomically update Welford hash and payee edge entry in Redis via Lua."""
         t = str(event.tenant_id)
         p = str(event.payer_account_id)
-        w_key = f"welford:{t}:{p}"
-        e_key = f"edges:{t}:{p}"
-        raw_w = await self._redis.hgetall(w_key)
-        w_map = {
-            (k.decode() if isinstance(k, bytes) else str(k)): (v.decode() if isinstance(v, bytes) else str(v))
-            for k, v in raw_w.items()
-        }
-        cur = Welford(
-            n=int(w_map["n"]) if "n" in w_map else 0,
-            mean=float(w_map["mean"]) if "mean" in w_map else 0.0,
-            m2=float(w_map["m2"]) if "m2" in w_map else 0.0,
+        x = math.log1p(max(event.amount_paise, 0) / 100.0)
+        at_ms = int(event.at.timestamp() * 1000)
+        await self._eval_lua(
+            name="record_executed",
+            script=_RECORD_EXECUTED_LUA,
+            keys=[f"welford:{t}:{p}", f"edges:{t}:{p}"],
+            args=[repr(x), event.payee_bidx.hex(), str(event.amount_paise), str(at_ms)],
         )
-        nxt = cur.push(math.log1p(max(event.amount_paise, 0) / 100.0))
-        await self._redis.hset(
-            w_key,
-            mapping={"n": str(nxt.n), "mean": repr(nxt.mean), "m2": repr(nxt.m2)},
-        )
-
-        bhex = event.payee_bidx.hex()
-        raw_edge = await self._redis.hget(e_key, bhex)
-        edge_dict: dict[str, Any] = json.loads(raw_edge) if raw_edge else {}
-        edge_dict["payment_count"] = int(edge_dict.get("payment_count", 0)) + 1
-        edge_dict["total_paise"] = int(edge_dict.get("total_paise", 0)) + event.amount_paise
-        edge_dict["last_paid_ms"] = int(event.at.timestamp() * 1000)
-        await self._redis.hset(e_key, bhex, json.dumps(edge_dict))
 
     async def set_payee_edge_cache(
         self,
@@ -226,6 +263,8 @@ class RedisFeatureStore:
         w_key = f"welford:{tenant_id}:{payer_account_id}"
         if median_paise is not None:
             await self._redis.hset(w_key, "median_daily_30d_paise", str(median_paise))
+        else:
+            await self._redis.hdel(w_key, "median_daily_30d_paise")
 
     async def set_mule_cache(
         self,
