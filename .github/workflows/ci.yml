@@ -168,10 +168,24 @@ jobs:
       - name: Validate Compose configuration
         run: docker compose --profile app config --quiet
 
-      - name: Build backend and web container images
+      - name: Build and verify backend (no-onnx & onnx) and web container images
         run: |
-          docker build -t prahari-backend:ci backend
-          docker build -t prahari-web:ci web
+          docker build --build-arg INSTALL_ONNX=false -f backend/Dockerfile -t prahari-backend:no-onnx backend
+          docker build --build-arg INSTALL_ONNX=true -f backend/Dockerfile -t prahari-backend:onnx backend
+          docker build -f web/Dockerfile -t prahari-web:ci web
+
+          for img in prahari-backend:no-onnx prahari-backend:onnx; do
+            test "$(docker image inspect --format '{{.Config.User}}' "$img")" = "prahari"
+            test -n "$(docker image inspect --format '{{.Config.Healthcheck.Test}}' "$img")"
+            docker run --rm --workdir /tmp "$img" python -c "import prahari, prahari.main, prahari.workers.runner; from prahari.domain.sop_config import default_sop_config; from prahari.adapters.models.yaml_loader import load_baseline_payer_model; from prahari.adapters.notify.notices import NoticeRenderer; assert default_sop_config().sop_version; assert load_baseline_payer_model().model_label; NoticeRenderer()"
+            docker run --rm "$img" prahari --help >/dev/null
+          done
+          docker run --rm prahari-backend:no-onnx python -c "import importlib.util, sys; sys.exit(1 if importlib.util.find_spec('onnxruntime') is not None else 0)"
+          docker run --rm prahari-backend:onnx python -c "import onnxruntime; print('onnxruntime:', onnxruntime.__version__)"
+
+          test "$(docker image inspect --format '{{.Config.User}}' prahari-web:ci)" = "nextjs"
+          test -n "$(docker image inspect --format '{{.Config.Healthcheck.Test}}' prahari-web:ci)"
+          docker run --rm prahari-web:ci sh -c 'test "$(id -un)" = "nextjs" && test -f /app/server.js'
 
       - name: Boot Postgres & Redis containers and apply standalone migrations
         env:
@@ -215,17 +229,35 @@ jobs:
       - name: Start API, worker, and web containers and verify healthchecks
         run: |
           docker compose --profile app up -d --build api worker web
+          ready=0
           for i in $(seq 1 40); do
             if curl -fsS http://127.0.0.1:8000/health/live >/dev/null 2>&1 && curl -fsS http://127.0.0.1:8000/health/ready >/dev/null 2>&1; then
+              ready=1
               break
             fi
             sleep 2
           done
+          test "$ready" -eq 1
           curl -fsS http://127.0.0.1:8000/health/live
           curl -fsS http://127.0.0.1:8000/health/ready
-          status_code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/api/auth/session)
-          test "$status_code" -lt 500
+          curl -fsS http://127.0.0.1:8000/version
+          curl -fsS http://127.0.0.1:8000/openapi.json >/dev/null
+          web_ready=0
+          for i in $(seq 1 30); do
+            status_code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/api/auth/session || echo 000)
+            if [ "$status_code" -ge 200 ] && [ "$status_code" -lt 500 ]; then
+              web_ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$web_ready" -eq 1
+          curl -fsS http://127.0.0.1:3000/signin >/dev/null
+          docker compose --profile app ps --status running --services | grep -qx postgres
+          docker compose --profile app ps --status running --services | grep -qx redis
+          docker compose --profile app ps --status running --services | grep -qx api
           docker compose --profile app ps --status running --services | grep -qx worker
+          docker compose --profile app ps --status running --services | grep -qx web
 
       - name: Tear down compose stack
         if: always()
@@ -278,10 +310,30 @@ jobs:
         working-directory: backend
         env:
           TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:54322/postgres  # pragma: allowlist secret
+          DATABASE_URL: postgresql+asyncpg://prahari_api:ci_only_api_password@127.0.0.1:54322/postgres  # pragma: allowlist secret
+          WORKER_DATABASE_URL: postgresql+asyncpg://prahari_worker:ci_only_worker_password@127.0.0.1:54322/postgres  # pragma: allowlist secret
           REDIS_URL: redis://127.0.0.1:6379/0
           TEST_REDIS_URL: redis://127.0.0.1:6379/0
           PRAHARI_REQUIRE_LIVE_REDIS: "1"
         run: uv run pytest -m "integration or api or redis or e2e" -v
+
+      - name: Run live ClamAV clamd integration suite
+        run: |
+          docker run -d --name prahari-ci-clamav -p 127.0.0.1:3310:3310 clamav/clamav:1.4
+          clam_ready=0
+          for i in $(seq 1 60); do
+            if docker exec prahari-ci-clamav /usr/local/bin/clamdcheck.sh >/dev/null 2>&1; then
+              clam_ready=1
+              break
+            fi
+            sleep 3
+          done
+          test "$clam_ready" -eq 1
+          CLAMD_HOST=127.0.0.1 CLAMD_PORT=3310 PRAHARI_REQUIRE_LIVE_CLAMAV=1 uv --directory backend run pytest -m clamav -v
+
+      - name: Tear down CI ClamAV container
+        if: always()
+        run: docker rm -f prahari-ci-clamav >/dev/null 2>&1 || true
 
   dast-baseline:
     runs-on: ubuntu-latest
@@ -290,6 +342,11 @@ jobs:
         image: redis:7-alpine
         ports:
           - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
       postgres:
         image: postgres:16-alpine
         env:
@@ -344,20 +401,53 @@ jobs:
           PY
           set -a && source /tmp/prahari-dast.env && set +a
           uv --directory backend run uvicorn prahari.main:create_app --factory --host 127.0.0.1 --port 8000 --no-server-header >/tmp/api.log 2>&1 &
+          ready=0
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8000/health/live >/dev/null 2>&1; then
+            if curl -fsS http://127.0.0.1:8000/health/ready >/dev/null 2>&1; then
+              ready=1
               break
             fi
             sleep 1
           done
+          if [ "$ready" -ne 1 ]; then
+            cat /tmp/api.log || true
+            exit 1
+          fi
 
       - name: Run OWASP ZAP baseline scan (non-destructive)
-        uses: zaproxy/action-baseline@v0.14.0
+        run: |
+          mkdir -p "${{ github.workspace }}/zap-out"
+          chmod 777 "${{ github.workspace }}/zap-out"
+          set +e
+          docker run --rm --network host \
+            -v "${{ github.workspace }}/zap-out:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py \
+            -t http://127.0.0.1:8000/openapi.json \
+            -m 3 -I \
+            -r zap-baseline-report.html \
+            -J zap-baseline-report.json
+          zap_rc=$?
+          set -e
+          test -s "${{ github.workspace }}/zap-out/zap-baseline-report.json"
+          python3 - <<'PY'
+          import json, pathlib, sys
+          report = json.loads(pathlib.Path("zap-out/zap-baseline-report.json").read_text(encoding="utf-8"))
+          sites = report.get("site", [])
+          assert sites, "ZAP report contains zero scanned sites (target unreachable)"
+          print("ZAP scanned sites:", [s.get("@name") for s in sites])
+          PY
+          test "$zap_rc" -eq 0
+
+      - name: Upload OWASP ZAP baseline report
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          target: "http://127.0.0.1:8000/openapi.json"
-          cmd_options: "-m 3 -I"
-          fail_action: true
-          allow_issue_writing: false
+          name: zap-dast-baseline-report
+          path: |
+            zap-out/zap-baseline-report.html
+            zap-out/zap-baseline-report.json
+          if-no-files-found: ignore
 
   secrets:
     runs-on: ubuntu-latest

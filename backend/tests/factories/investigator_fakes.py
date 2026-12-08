@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from prahari.adapters.config_files import default_sop_config
 from prahari.core.errors import ForbiddenError, NotFoundError
 from prahari.core.ids import new_id
 from prahari.core.timeutil import ensure_utc
@@ -36,7 +37,6 @@ from prahari.domain.investigator import (
     validate_ncrp_hold_state,
     validate_str_approval,
 )
-from prahari.domain.sop_config import default_sop_config
 from prahari.ports.investigator import (
     AiDraftRecord,
     AuditLogRecord,

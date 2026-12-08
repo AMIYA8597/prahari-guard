@@ -287,8 +287,13 @@ def get_nonce_store(request: Request) -> NonceStore:
 def get_rate_limiter(request: Request) -> RateLimiter:
     limiter: RateLimiter | None = getattr(request.app.state, "rate_limiter", None)
     if limiter is None:
+        settings: Settings = request.app.state.settings
         redis_client = getattr(request.app.state, "redis", None)
-        limiter = RedisGcraRateLimiter(redis_client, InMemoryGcraRateLimiter())
+        limiter = RedisGcraRateLimiter(
+            redis_client,
+            InMemoryGcraRateLimiter(),
+            fail_closed=settings.RATE_LIMIT_FAIL_CLOSED,
+        )
         request.app.state.rate_limiter = limiter
     return limiter
 
@@ -298,6 +303,10 @@ def get_token_revocation_store(request: Request) -> TokenRevocationStore:
     if store is None:
         redis_client = getattr(request.app.state, "redis", None)
         db_engine = getattr(request.app.state, "db_engine", None)
+        if db_engine is None and isinstance(
+            getattr(request.app.state, "auth_repo", None), PostgresAuthRepository | None
+        ):
+            db_engine = get_db_engine(request)
         fallback: TokenRevocationStore = (
             PostgresTokenRevocationStore(db_engine)
             if db_engine is not None

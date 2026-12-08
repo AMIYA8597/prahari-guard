@@ -12,11 +12,10 @@ import yaml
 from jinja2 import StrictUndefined
 from jinja2.sandbox import SandboxedEnvironment
 
+from prahari.adapters.config_files import resolve_config_path
 from prahari.core.money import Paise, format_inr
 from prahari.core.timeutil import IST, ensure_utc
 from prahari.domain.holds import mask_account_number
-
-_DEFAULT_NOTICES_DIR = Path(__file__).resolve().parents[4] / "config" / "notices"
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +35,7 @@ class NoticeRenderer:
     """Loads and renders `.j2` notice templates inside Jinja2 SandboxedEnvironment."""
 
     def __init__(self, templates_dir: Path | None = None) -> None:
-        self._dir = templates_dir or _DEFAULT_NOTICES_DIR
+        self._dir = templates_dir or resolve_config_path("notices")
         self._env = SandboxedEnvironment(
             undefined=StrictUndefined,
             autoescape=False,

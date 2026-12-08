@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import and_, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from prahari.adapters.config_files import default_sop_config
 from prahari.adapters.db import tables
 from prahari.adapters.db.audit import AuditWriteInput, append_audit_entry
 from prahari.adapters.db.uow import platform_tx, tenant_tx
@@ -37,7 +38,7 @@ from prahari.domain.investigator import (
     validate_ncrp_hold_state,
     validate_str_approval,
 )
-from prahari.domain.sop_config import SopConfig, default_sop_config
+from prahari.domain.sop_config import SopConfig
 from prahari.ports.investigator import (
     AiDraftRecord,
     AuditLogRecord,

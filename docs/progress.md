@@ -280,3 +280,80 @@ Interview notes:
 - Environment-gated mounting ensures dev/demo scenario endpoints never exist in `ENV=prod` routing tables (`404`), while Schemathesis contract fuzzing catches serialization or validation crashes across the OpenAPI spec.
 - Non-root multi-stage container packaging, key-rotation/incident/restore runbooks, hash-chained `verify-audit`, and partition maintenance CLI prepare Layer 1 cleanly for Layers 2–4.
 Next: Layer 2 (AI/ML) / PR review & Docker integration verification on main
+
+
+## Part 3 Report (Layer 3 — Frontend & Analyst Console, UI M0–M14)
+Plan followed: yes (frontend scaffolded in canonical `web/` path per `AGENTS.md` and `web/README.md`)
+Done:
+- Completed UI Milestones M0–M14 in `web/` (Next.js 15 App Router, TypeScript strict, Tailwind CSS, shadcn/ui primitives, React Hook Form + Zod, TanStack Query + Table, Recharts, Cytoscape.js, lazy React Three Fiber 3D network scene, Supabase SSR/browser clients, OpenAPI-typed `PrahariApiClient`).
+- Built all 29 routes covering Public/Auth (`/`, `/signin`, `/signup`, `/invitation`, `/mfa`), Command Centre (`/dashboard`, `/dashboard/notifications`), Alerts & Payments (`/dashboard/alerts/[id]`, `/dashboard/payments/[id]`), Account Intelligence & Graph Explorer (`/dashboard/accounts/[id]`, `/dashboard/graph/[accountId]`), Investigations & AI Investigator (`/dashboard/investigations/[caseId]`), Golden-Hour Fund Tracing (`/dashboard/fund-tracing/[traceId]`), RBI Draft SOP Hold Management (`/dashboard/holds/[holdId]`), Consortium & Models (`/dashboard/consortium/*`, `/dashboard/models/*`), Reports (`/dashboard/reports/*`), Admin (`/dashboard/admin/{users,institutions,policies,models,audit}`), and Settings.
+- Verified real integration against FastAPI (`web/e2e/support/run_e2e_backend.py`) with Playwright E2E (Journeys A–F covering alert review, graph explorer + accessible table, fund tracing, RBAC hold approval restriction + Nodal approval, AI draft human approval, and `PRBA` vs `PRBB` cross-tenant isolation), 6 responsive viewports (`360px`–`1920px`), WCAG 2.2 AA `axe-core` compliance, cold-cache Chromium Web Vitals measurement, and client bundle secret scanning.
+- Authored UI M0 & M13–M14 documentation deliverables (`FRONTEND_ARCHITECTURE.md`, `FRONTEND_API_MAPPING.md`, `UI_PAGE_INVENTORY.md`, `UI_PERMISSION_MATRIX.md`, `UI_IMPLEMENTATION_STATUS.md`, `RESPONSIVE_A11Y_AUDIT.md`, `FRONTEND_TEST_REPORT.md`, `FRONTEND_PERFORMANCE_REPORT.md`, `UI_SECURITY_ASSUMPTIONS.md`, `web/DESIGN_SYSTEM.md`).
+Files created/changed: `web/**`, `.gitignore`, `docs/{FRONTEND_ARCHITECTURE,FRONTEND_API_MAPPING,UI_PAGE_INVENTORY,UI_PERMISSION_MATRIX,UI_IMPLEMENTATION_STATUS,RESPONSIVE_A11Y_AUDIT,FRONTEND_TEST_REPORT,FRONTEND_PERFORMANCE_REPORT,UI_SECURITY_ASSUMPTIONS}.md`, `docs/progress.md`.
+Commands run and results: `typecheck` (0 errors), `eslint --max-warnings=0` (0 warnings/errors), `vitest` (4 files / 19 tests passed), `next build` (29 routes compiled, 103 kB shared First Load JS), `playwright test` (5/5 suites passed in 25.1s across Journeys A–F, 6 viewports, and Axe WCAG 2.2 AA), Chromium cold-cache Web Vitals (`LCP <= 508ms`, `CLS <= 0.0037`), bundle secret scan (0 matches in `web/.next/static`).
+Key tests added: `web/tests/{api-client.test.ts,formatters-rbac.test.ts,components.test.tsx,more-components.test.tsx}`, `web/e2e/journeys.spec.ts`.
+Open issues / risks:
+- Docker Desktop service was stopped on host, so Playwright E2E executed FastAPI against Part 1 deterministic in-memory repositories rather than live Supabase Postgres + Redis containers.
+- 10 convenience listing/summary/notification endpoints documented in `docs/FRONTEND_API_MAPPING.md` are absent in Part 1 and degrade gracefully to context banners / direct ID lookup.
+- Part 4 security scrutiny (BFF HttpOnly token proxy hardening, strict nonce CSP, live Postgres RLS fuzzing) is required before any production bank rollout.
+Interview notes:
+- Enforced strict separation between UI convenience (`PermissionGate`) and authoritative FastAPI `require(Permission.*)` + Postgres RLS (`404` on foreign tenant resources, `403` on unauthorized hold approvals).
+- Built accessible non-visual graph navigation (`Accessible Node & Edge Table`) and WCAG 2.2 AA contrast/target-size compliance alongside bounded Cytoscape expansion.
+- Grounded AI Investigator workflows display explicit evidence citations, synthetic/draft disclaimers, and mandatory human approval states.
+Next: Part 4 — Adversarial Security Review, Live Postgres RLS Verification & Production Hardening
+
+
+## Part 4 Report — Complete Security Engineering, Threat Modelling, Privacy, Penetration Testing & Production Readiness (Milestones M0–M10)
+Plan followed: yes
+Done:
+- **M0 (Discovery & Threat Model):** Audited `backend/`, `supabase/`, `ai/`, `web/`, Docker, and CI; identified `SEC-001`..`SEC-012`; built STRIDE threat model, 17-asset inventory, 10 trust boundaries, Mermaid DFD, and 6 attack trees (`docs/THREAT_MODEL.md`, `SECURITY_FINDINGS.md`, `SECURITY_DECISIONS.md`, `SECURITY_RISK_REGISTER.md`).
+- **M1 (Identity & Access):** Built centralized `authorize(actor, action, resource, context)` (`application/authz.py`, `domain/authz.py`); enforced `aal2` MFA for privileged roles (`REQUIRE_PRIVILEGED_MFA` strict in `prod`), `5s` JWT leeway, `TokenRevocationStore` + `POST /v1/auth/logout` + `:revoke-sessions`, `BANK_ADMIN` role/scope containment, `PLATFORM_ADMIN`-only global model registry writes, `RETIRED` policy SoD fix, and AI draft self-approval block (`tests/security/test_identity_authz.py`).
+- **M2 (Database & Tenant Isolation):** Added `supabase/migrations/20261205120000_security_rls_hardening.sql` (`FORCE RLS` on `models`, `request_nonces`, `app_config`; `consortium_signals` reporting-tenant check) and tenant `aad` binding in `holds_repo.py` and `trace_repo.py` (`tests/security/test_db_security.py`).
+- **M3 (API & Frontend Hardening):** Fixed middleware ordering in `main.py` so 413 responses keep security headers; added pre-auth IP rate limiting, JWKS `kid` cooldown, `/internal/jobs/tick` nonce replay protection, CSV formula neutralization (`holds.py`), webhook `follow_redirects=False` (`webhook.py`), Next.js BFF `/api/proxy/[...path]`, JWT omission from `/api/auth/session` JSON, `verifySameOriginCsrf`, gated `/api/ai-artifacts`, and CSP headers (`next.config.ts`, `web/tests/security.test.ts`).
+- **M4 (Evidence Upload, Quarantine & Authorised Download):** Created `20261205130000_evidence_files.sql`, synced `tables.py` & `test_db_metadata.py`, implemented `domain/evidence.py`, `ports/evidence.py`, `adapters/storage/local_evidence.py`, `evidence_repo.py`, `application/evidence/service.py`, and `api/v1/evidence.py` with magic-byte sniffing, traversal blocking, fail-closed quarantine, EICAR/ClamAV scanning, and maker-checker review (`tests/security/test_evidence_files.py`, `tests/unit/test_evidence_domain.py`).
+- **M5 (AI, ML & Graph Security):** Eliminated all `pickle` usage in `ai/` (converted 3 models & 6 calibrators to safe JSON/ONNX/XGB-JSON with updated manifests & mandatory SHA-256 verification), hardened `ai/investigator/safety.py` (NFKC + zero-width strip), `llm.py` (`wrap_untrusted_text` on `question`), `graph.py` (fail-closed output suppression on validation failures), and `rag/retrieval.py` (`ai/tests/security/test_investigator_security.py`).
+- **M6 (Audit, Privacy & Monitoring):** Extended `core/logging.py` redaction (JWTs, `prk_*`, Bearer, PAN, Aadhaar, token keys), added `emit_security_event()` + Prometheus `prahari_security_events_total` (`tests/security/test_audit_privacy.py`), and authored `DATA_CLASSIFICATION.md`, `DATA_RETENTION_POLICY.md`, `INCIDENT_RESPONSE.md`, `SECRETS_MANAGEMENT.md`, `AUTHORIZATION_MATRIX.md`, `DATABASE_SECURITY.md`, `AI_SECURITY.md`.
+- **M7–M10 (Supply Chain, Pentest, Hardening & Go/No-Go):** Configured `.gitleaks.toml` (0 leaks), hardened `backend/Dockerfile` and `docker-compose.yml`, updated `.github/workflows/ci.yml` (`ai-security`, `web-security`, SBOM), created `scripts/generate_sbom.py` (`docs/sbom.cdx.json`), regenerated `docs/openapi.json`, executed `tests/security/test_pentest_scenarios.py`, and documented final **CONDITIONAL GO — Restricted demonstration only** (live financial production explicitly not approved until blockers clear) in `SECURITY.md`, `docs/PENETRATION_TEST_REPORT.md`, and `docs/PRODUCTION_SECURITY_CHECKLIST.md`.
+Commands run and results:
+- `backend/`: `uv run poe check` -> ruff & mypy `--strict` (141 files) clean, **233 passed**, 28 deselected (`integration`/`redis`/`e2e`/`perf`); `uv run poe cov` -> overall **86.70%** (`>=85%`), domain **93.71%** (`>=90%`); `uv run poe sec` -> 0 Bandit issues, 0 `pip-audit` vulns; `poe test-int` -> **NOT_RUN_ENV** (`DOCKER_OFFLINE`).
+- `ai/`: `uv run ruff check .` -> clean; `uv run bandit -r . -x ./.venv,./tests -q` -> **0 issues**; `uv run pytest` -> **39 passed**.
+- `web/`: `npm run check` -> tsc, eslint (`--max-warnings=0`), **24/24 Vitest tests passed**; `npm run build` -> 29 routes compiled; `npm audit --omit=dev` -> 3 open major-bump CVEs (`zod`, `postcss`, `next`).
+- Root: `gitleaks detect --source . --redact --no-banner` -> **0 leaks found** across 17 commits.
+Open issues / risks:
+- Live Postgres RLS (`poe test-int`) could not execute on host (Docker Desktop daemon stopped); required prior to production.
+- Managed `clamd`, KMS, WAF/TLS, external DAST/pentest, and `web/` Next 16 / Zod 4 major upgrade remain open production blockers.
+Next: Complete CI Postgres integration verification (`poe test-int`), managed infra provisioning, and external penetration testing prior to any production pilot.
+
+
+## Phase Part 5 report — Complete System Integration, Validation & Release Readiness
+Plan followed: yes (Milestones 0–15 completed across backend, AI/ML, frontend BFF, security, performance, and release deliverables)
+Done:
+- Froze scope/boundaries (`PRODUCT_SCOPE.md`, `SYSTEM_CAPABILITIES.md`, `SYSTEM_LIMITATIONS.md`, `INTEGRATION_DECISIONS.md`) and documented canonical architecture (`FINAL_SYSTEM_ARCHITECTURE.md`, `docs/architecture/*.mmd`).
+- Reconciled 11 API routes (`GET /v1/alerts/{alert_id}`, `POST /v1/cases`, `GET /v1/accounts`, `GET /v1/dashboard/summary`, `GET /v1/traces`, `GET/POST /v1/investigator/cases/{case_id}/drafts*`, `GET /v1/reports/{str,ncrp}`, `GET /v1/me/tenants`, `GET /v1/admin/tenants`), regenerated `docs/openapi.json` (`89` paths, `99` ops, `177` schemas) and `web/src/types/api/openapi.d.ts` + `contracts.ts`.
+- Wired Part 1 `PayerRiskModel` -> Part 2 `LocalPayerRiskProvider` via `AiPayerModelBridge` (`PAYER_MODEL_PROVIDER=yaml|onnx`) and `GroundedInvestigatorAgent` into `drafts:generate`; fixed relative path bugs (`yaml_loader.py`, `ai_bridge.py`, `ai/inference/loader.py`) and removed stale `.pkl` ref in `payer_baseline_ladder.json`.
+- Completed frontend UX reconciliation (Alert promotion, AI drafting, Case Evidence quarantine upload/scan/download, tenant-filtered Admin Users & Session Revocation, HTTP cookie `secure` gate in `session/route.ts`, Axe `label-content-name-mismatch` fix in `NotificationBell.tsx`).
+- Verified live Locust load (`593/593` HTTP 200), loopback HTTP latencies (`7` endpoints), resilience/concurrency/observability unit tests, multi-stage `web/Dockerfile`, `docker-compose.yml` `--profile app`, CycloneDX SBOM (`1131` components), and Part 5 release documentation.
+Files created/changed: `backend/src/prahari/{ports,application,adapters,api,settings.py}`, `ai/{inference,artifacts/reports/payer_baseline_ladder.json,tests/integration/test_backend_bridge.py}`, `web/{src/**,e2e/**,tests/contracts.test.ts,Dockerfile}`, `scripts/{run_live_load_test.py,generate_sbom.py}`, `docker-compose.yml`, `docs/{openapi.json,progress.md,architecture/*.mmd}`, `evidence/*`, and root Part 5 deliverables (`FINAL_PROJECT_REPORT.md`, `RELEASE_READINESS_STATUS.md`, `E2E_TEST_REPORT.md`, etc.).
+Commands run and results:
+- `backend/`: lint=`ok` (`219` files), mypy=`ok` (`143` files), unit/property/api/security=`254 passed` (`28` deselected), `test-e2e`=`3 passed`, `perf`=`1 passed`, sec=`0 bandit issues, 0 pip-audit vulns`, coverage domain=`93.39%` overall=`85.87%`, `poe test-int`=`NOT_RUN_ENV (DOCKER_OFFLINE)` (`24` live DB/Redis tests deselected).
+- `ai/`: lint=`ok`, bandit=`0` issues, pytest=`41 passed`, CPU ONNX latency=`p95 2.120ms`.
+- `web/`: `npm run check` (`tsc 0`, `eslint 0`, vitest `6 files / 28 passed`), `npm run build` (`29/29` routes), `npm run test:e2e` (`6/6` Playwright Chromium tests passed in `26.5s`), `npm audit --omit=dev`=`3 open vulns (next/postcss, zod)`.
+- Root: `gitleaks`=`0 leaks` across `17` commits; Locust=`593/593 HTTP 200 (77.60 req/s)`.
+Key tests added: `backend/tests/api/test_reconciled_contracts.py`, `backend/tests/unit/{test_ai_payer_bridge,test_transaction_concurrency,test_resilience_and_observability}.py`, `ai/tests/integration/test_backend_bridge.py`, `web/tests/contracts.test.ts`, expanded `web/e2e/journeys.spec.ts`.
+Open issues / risks:
+- Local Docker Desktop (`com.docker.service`) stopped; `poe test-int` (`24` live Postgres RLS/Redis tests) and `docker build` must execute in CI/elevated Docker host before any pilot.
+- Open `web/` `npm audit --omit=dev` breaking-major upgrade (`next@16.5.0`, `zod@4.6.7`) tracked in `OPEN_SECURITY_RISKS.md`.
+Next: Execute CI Docker Postgres/Redis `poe test-int`, container image build checks, and staging hardening prior to any non-synthetic deployment (`CONDITIONAL GO — Restricted Research Release`).
+
+
+### B13 delivery — code-review fixes (2026-12-08)
+- `/health/ready`: blank `CLAMD_HOST`/`CLAMD_SOCKET` (compose default `${CLAMD_HOST:-}`) now means "clamd not configured" (uses `FailClosedMalwareScanner.clamd_configured`) instead of failing readiness with 503.
+- Worker compose healthcheck: excludes its own PID and matches `-m\0prahari.workers.runner` exactly, so it no longer matches its own command line and always passes.
+- `ResilientNonceStore`: Redis SET NX is now only a fast duplicate pre-filter; every accepted nonce is also recorded in the durable Postgres store, so a nonce first accepted via Redis is still rejected as a replay when Redis later times out or fails. Cost: one `request_nonces` insert per accepted signed request (already purged by retention).
+- Redis client: `BlockingConnectionPool` (`max_connections=REDIS_MAX_CONNECTIONS`, wait timeout = socket timeout) replaces the non-blocking pool that raised "Too many connections" when exhausted.
+- `InMemoryGcraRateLimiter`: expired-key scan throttled to once per second and hard cap of 10,000 keys with least-recently-updated eviction. `test_inmemory_rate_limiter_prunes_expired_entries` updated to assert the new hard bound (10,000) instead of unbounded growth (10,005) — intentional behaviour change.
+- Tests added: `test_health_ready_blank_clamd_host_is_not_configured`, `test_resilient_nonce_store_rejects_replay_when_redis_degrades_after_first_use`, `test_redis_client_uses_bounded_blocking_pool`, `test_inmemory_rate_limiter_prune_scan_is_throttled`.
+- Results: `poe check` = fmt/lint/mypy ok, `274 passed` (38 deselected). Live `-m redis` tests NOT_RUN_ENV (Docker Desktop daemon stopped, connection refused on 6379).
+- Config root (review findings 6–7): new `prahari.adapters.config_files` resolves SOP/policy/model/notice files from one root, `PRAHARI_CONFIG_DIR` (image sets `/app/config`) or `backend/config` in a source checkout, with no cwd probing. `load_sop_config`/`default_sop_config` moved there out of `domain/sop_config.py` (now schema only, R17); imports updated in repos, scenario runner and test factories; dead `_DEFAULT_SOP_PATH`/`_DEFAULT_NOTICES_DIR`/`_BACKEND_ROOT` removed. Test: `tests/unit/test_config_files.py`.
+- CI DAST job: uvicorn bound back to `127.0.0.1` (ZAP uses `--network host`).
+- Results: `poe check` `277 passed`; `poe cov` overall `85.68%`, domain `94.18%`.

@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
+from prahari.adapters.config_files import default_sop_config
 from prahari.adapters.models.yaml_loader import (
     load_baseline_mule_model,
     load_baseline_payer_model,
@@ -45,7 +46,6 @@ from prahari.domain.holds import (
 )
 from prahari.domain.policy import evaluate_policy
 from prahari.domain.scoring import SessionSignals, fuse_payee_risk
-from prahari.domain.sop_config import default_sop_config
 from prahari.domain.trace import AccountKey, DebitRecord, SeedCredit, TraceParams, run_trace
 
 SCENARIO_NAMES: tuple[str, ...] = ("digital_arrest", "mule_ring", "kirana_fp_guard")

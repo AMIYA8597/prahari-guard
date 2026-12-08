@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 from http import HTTPStatus
 from io import StringIO
@@ -181,6 +183,69 @@ async def test_health_ready_up_and_broken_db() -> None:
     async with AsyncClient(transport=ASGITransport(app=app_redis), base_url="http://test") as client:
         resp_redis_down = await client.get("/health/ready")
     assert resp_redis_down.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+async def test_health_ready_clamd_check() -> None:
+    """Configured ClamAV clamd fails closed when unreachable and succeeds when zPING returns PONG."""
+    mock_result = MagicMock()
+    mock_result.one.return_value = (1, True)
+    mock_conn = AsyncMock()
+    mock_conn.execute.return_value = mock_result
+    mock_cm = AsyncMock()
+    mock_cm.__aenter__.return_value = mock_conn
+    mock_cm.__aexit__.return_value = False
+    mock_engine = MagicMock()
+    mock_engine.connect.return_value = mock_cm
+
+    async def _handle_ping(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            cmd = await reader.readuntil(b"\x00")
+            if cmd == b"zPING\x00":
+                writer.write(b"PONG\x00")
+            await writer.drain()
+        finally:
+            writer.close()
+            with contextlib.suppress(OSError):
+                await writer.wait_closed()
+
+    clam_srv = await asyncio.start_server(_handle_ping, "127.0.0.1", 0)
+    clam_port = int(clam_srv.sockets[0].getsockname()[1])
+    try:
+        app_clam = create_app(make_test_settings(CLAMD_HOST="127.0.0.1", CLAMD_PORT=clam_port))
+        app_clam.state.db_engine = mock_engine
+        async with AsyncClient(transport=ASGITransport(app=app_clam), base_url="http://test") as client:
+            resp_clam_ok = await client.get("/health/ready")
+        assert resp_clam_ok.status_code == HTTPStatus.OK
+        assert resp_clam_ok.json()["components"]["clamd"] == "ok"
+    finally:
+        clam_srv.close()
+        await clam_srv.wait_closed()
+
+    app_clam_down = create_app(make_test_settings(CLAMD_HOST="127.0.0.1", CLAMD_PORT=clam_port))
+    app_clam_down.state.db_engine = mock_engine
+    async with AsyncClient(transport=ASGITransport(app=app_clam_down), base_url="http://test") as client:
+        resp_clam_down = await client.get("/health/ready")
+    assert resp_clam_down.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+async def test_health_ready_blank_clamd_host_is_not_configured() -> None:
+    """Compose passes `CLAMD_HOST=""` when unset; readiness must skip clamd, not fail closed."""
+    mock_result = MagicMock()
+    mock_result.one.return_value = (1, True)
+    mock_conn = AsyncMock()
+    mock_conn.execute.return_value = mock_result
+    mock_cm = AsyncMock()
+    mock_cm.__aenter__.return_value = mock_conn
+    mock_cm.__aexit__.return_value = False
+    mock_engine = MagicMock()
+    mock_engine.connect.return_value = mock_cm
+
+    app_blank = create_app(make_test_settings(CLAMD_HOST="", CLAMD_SOCKET="  "))
+    app_blank.state.db_engine = mock_engine
+    async with AsyncClient(transport=ASGITransport(app=app_blank), base_url="http://test") as client:
+        resp = await client.get("/health/ready")
+    assert resp.status_code == HTTPStatus.OK
+    assert "clamd" not in resp.json()["components"]
 
 
 async def test_body_size_limit_middleware() -> None:

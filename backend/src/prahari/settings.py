@@ -77,6 +77,7 @@ class Settings(BaseSettings):
 
     # Redis & feature store
     REDIS_URL: SecretStr | None = None
+    REDIS_MAX_CONNECTIONS: int = Field(default=50, ge=2, le=500)
     FEATURE_STORE_IMPL: Literal["memory", "redis", "postgres", "resilient"] = "resilient"
     FEATURE_STORE_TIMEOUT_MS: int = Field(default=25, ge=5, le=500)
     SCORE_BUDGET_MS: int = Field(default=80, ge=10, le=1000)
@@ -121,6 +122,7 @@ class Settings(BaseSettings):
     RATE_LIMIT_PREAUTH_PER_SEC: int = Field(default=60, ge=1, le=5000)
     RATE_LIMIT_SCORE_PER_SEC: int = Field(default=200, ge=1, le=10000)
     RATE_LIMIT_DEFAULT_PER_SEC: int = Field(default=20, ge=1, le=5000)
+    RATE_LIMIT_FAIL_CLOSED: bool = False
     MAX_BODY_BYTES: int = Field(default=1048576, ge=1024, le=10485760)
     MAX_BATCH_BODY_BYTES: int = Field(default=5242880, ge=1024, le=52428800)
 

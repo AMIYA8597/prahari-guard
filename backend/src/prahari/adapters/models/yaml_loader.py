@@ -1,26 +1,14 @@
-"""Load and validate YAML model & policy baseline configs from backend/config/."""
+"""Load and validate YAML model & policy baseline configs from the config root (`config_files`)."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import yaml
 
+from prahari.adapters.config_files import resolve_config_path
 from prahari.domain.policy import CompiledPolicy, compile_policy
 from prahari.domain.scoring import BaselineMuleModel, BaselinePayerModel
-
-_BACKEND_ROOT = Path(__file__).resolve().parents[4]
-
-
-def resolve_config_path(rel_or_abs: str) -> Path:
-    """Resolve config file relative to backend/ if not already absolute."""
-    candidate = Path(rel_or_abs)
-    if candidate.is_absolute():
-        return candidate
-    if candidate.exists():
-        return candidate
-    return _BACKEND_ROOT / candidate
 
 
 def load_yaml_mapping(path_str: str) -> dict[str, Any]:

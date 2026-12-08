@@ -1,6 +1,14 @@
 # Changelog
 
-All notable changes to PRAHARI Layer 1 Backend are documented in this file.
+All notable changes to PRAHARI are documented in this file.
+
+## [0.5.0] - 2026-12-05 (Part 5 Full-Stack System Integration & Validation)
+
+### Added & Integrated
+- **Reconciled Backend API Contracts:** Added `GET /v1/alerts/{alert_id}`, `POST /v1/cases`, `GET /v1/accounts`, `GET /v1/dashboard/summary`, `GET /v1/traces`, `GET /v1/investigator/cases/{case_id}/drafts`, `POST /v1/investigator/cases/{case_id}/drafts:generate`, `GET /v1/reports/str`, `GET /v1/reports/ncrp`, `GET /v1/me/tenants`, and `GET /v1/admin/tenants` (`docs/openapi.json` updated to 89 paths / 99 operations / 177 schemas).
+- **In-Process AI/ML Bridge & Portability:** Added `AiPayerModelBridge` (`PAYER_MODEL_PROVIDER=yaml|onnx`) connecting Part 1 `PayerRiskModel` to Part 2 `LocalPayerRiskProvider` with fail-closed YAML fallback; bridged `GroundedInvestigatorAgent` into `drafts:generate`; removed stale `.pkl` reference in `payer_baseline_ladder.json` and fixed cross-OS artifact lookup in `ai/inference/loader.py`.
+- **Frontend/BFF Integration:** Regenerated `web/src/types/api/openapi.d.ts`, updated `contracts.ts`, wired Alert promotion, AI Investigator drafting, Case Evidence Quarantine Upload/Scan/Download, and tenant-filtered Admin User / Session Revoke workflows; fixed cookie `secure` gate for local HTTP and Axe accessibility (`NotificationBell.tsx`).
+- **Performance, Resilience & Deployment:** Added `scripts/run_live_load_test.py`, `backend/tests/unit/{test_ai_payer_bridge,test_transaction_concurrency,test_resilience_and_observability}.py`, multi-stage `web/Dockerfile`, `docker-compose.yml` `--profile app` services, CycloneDX SBOM (`evidence/sbom.cdx.json`), and Part 5 operational/architecture reports.
 
 ## [0.1.0] - 2026-12-05
 

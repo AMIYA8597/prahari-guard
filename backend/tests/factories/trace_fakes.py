@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from prahari.adapters.config_files import default_sop_config
 from prahari.core.errors import ConflictError, InvalidStateTransitionError, NotFoundError
 from prahari.core.ids import new_id
 from prahari.domain.enums import (
@@ -21,7 +22,6 @@ from prahari.domain.enums import (
     TxnDirection,
 )
 from prahari.domain.holds import HoldEligibilityInput, compute_effective_amount_paise
-from prahari.domain.sop_config import default_sop_config
 from prahari.domain.trace import AccountKey, DebitRecord, SeedCredit, TraceParams, run_trace
 from prahari.ports.trace import (
     AccountNeighbourhood,

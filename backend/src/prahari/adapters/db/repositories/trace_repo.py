@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy import and_, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from prahari.adapters.config_files import default_sop_config
 from prahari.adapters.db import tables
 from prahari.adapters.db.audit import AuditWriteInput, append_audit_entry
 from prahari.adapters.db.uow import network_tx, tenant_tx
@@ -35,7 +36,7 @@ from prahari.domain.enums import (
     TxnStatus,
 )
 from prahari.domain.holds import HoldEligibilityInput, compute_effective_amount_paise
-from prahari.domain.sop_config import SopConfig, default_sop_config
+from prahari.domain.sop_config import SopConfig
 from prahari.domain.trace import (
     AccountKey,
     DebitRecord,

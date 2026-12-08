@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from prahari.adapters.config_files import default_sop_config
 from prahari.adapters.notify.notices import HoldNoticeRenderInput, NoticeRenderer, render_hold_notice
 from prahari.core.errors import ConflictError, NotFoundError, SopViolationError
 from prahari.core.ids import new_id
@@ -39,7 +40,7 @@ from prahari.domain.holds import (
     validate_rejection,
     validate_second_approval,
 )
-from prahari.domain.sop_config import SopConfig, default_sop_config
+from prahari.domain.sop_config import SopConfig
 from prahari.ports.holds import (
     ApplyLeaInstructionCmd,
     ApproveHoldCmd,

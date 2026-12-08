@@ -10,4 +10,8 @@ __pycache__/
 !.env.example
 htmlcov/
 coverage.xml
+.coverage
+.coverage.*
+*.log
+var/
 tests/

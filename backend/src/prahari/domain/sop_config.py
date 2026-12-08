@@ -1,18 +1,13 @@
-"""SOP configuration schema and YAML loader (S8.5 + I-01..I-10)."""
+"""SOP configuration schema (S8.5 + I-01..I-10). Loading lives in `prahari.adapters.config_files`."""
 
 from __future__ import annotations
 
-from functools import lru_cache
-from pathlib import Path
 from typing import Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from prahari.core.timeutil import DayCounting
 from prahari.domain.enums import AccountType, Role
-
-_DEFAULT_SOP_PATH = Path(__file__).resolve().parents[3] / "config" / "sop" / "rbi_draft_2026_09_11.yaml"
 
 
 class NotifySopConfig(BaseModel):
@@ -72,16 +67,3 @@ class SopConfig(BaseModel):
     grievance_resolution_days: int = Field(ge=1, le=180)
     str_required_when_mule_established: bool = True
     str_check_after_days: int = Field(ge=1, le=90)
-
-
-def load_sop_config(path: Path | None = None) -> SopConfig:
-    """Load and validate an SOP configuration YAML file."""
-    target = path or _DEFAULT_SOP_PATH
-    raw = yaml.safe_load(target.read_text(encoding="utf-8"))
-    return SopConfig.model_validate(raw)
-
-
-@lru_cache(maxsize=4)
-def default_sop_config() -> SopConfig:
-    """Return cached default SOP configuration from `backend/config/sop/rbi_draft_2026_09_11.yaml`."""
-    return load_sop_config(_DEFAULT_SOP_PATH)

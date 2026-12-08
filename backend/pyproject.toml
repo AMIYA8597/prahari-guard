@@ -101,10 +101,11 @@ files = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-addopts = '-m "not integration and not redis and not e2e and not perf"'
+addopts = '-m "not integration and not redis and not clamav and not e2e and not perf"'
 markers = [
   "integration: requires local Supabase Postgres database",
   "redis: requires local Redis instance",
+  "clamav: requires live ClamAV clamd daemon",
   "api: FastAPI endpoint tests",
   "e2e: end-to-end multi-bank scenario tests",
   "perf: performance and latency benchmarks",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import os
@@ -25,6 +26,7 @@ sys.path.insert(0, str(REPO_ROOT / "backend" / "src"))
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from prahari.adapters.auth.rate_limit import InMemoryGcraRateLimiter  # noqa: E402
+from prahari.adapters.auth.token_revocation import InMemoryTokenRevocationStore  # noqa: E402
 from prahari.adapters.features.memory import InMemoryFeatureStore  # noqa: E402
 from prahari.api.security import JwksVerifier  # noqa: E402
 from prahari.application.admin_auth import IssueApiClientInput, issue_api_client  # noqa: E402
@@ -57,6 +59,14 @@ def _percentile(sorted_vals: list[float], pct: float) -> float:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Run live HTTP & Locust baseline benchmark.")
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=REPO_ROOT / "evidence",
+        help="Directory to write benchmark JSON and Locust CSV outputs.",
+    )
+    args = parser.parse_args()
     clock = SystemClock()
     now = clock.now()
     secret_str = "perf-load-hs256-secret-32-bytes-minimum!"  # noqa: S105  # pragma: allowlist secret
@@ -140,6 +150,7 @@ def main() -> int:
         app.state.auth_repo = auth_repo
         app.state.nonce_store = FakeNonceStore()
         app.state.idempotency_store = FakeIdempotencyStore()
+        app.state.token_revocation_store = InMemoryTokenRevocationStore()
         app.state.rate_limiter = InMemoryGcraRateLimiter()
         app.state.jwks_verifier = JwksVerifier(settings=settings, clock=clock)
         app.state.feature_store = InMemoryFeatureStore()
@@ -180,8 +191,8 @@ def main() -> int:
             except Exception:
                 time.sleep(0.1)
 
-        evidence_dir = REPO_ROOT / "evidence"
-        evidence_dir.mkdir(exist_ok=True)
+        evidence_dir = args.output_dir.resolve()
+        evidence_dir.mkdir(parents=True, exist_ok=True)
 
         # 1. Endpoint baseline latencies (50 requests each over loopback TCP HTTP)
         headers = {"Authorization": f"Bearer {admin_jwt}"}

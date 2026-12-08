@@ -46,12 +46,18 @@ return {1, remaining, reset_after, 0}
 """
 
 
+_MAX_INMEMORY_RL_KEYS = 10_000
+_PRUNE_INTERVAL_SECONDS = 1.0
+
+
 class InMemoryGcraRateLimiter:
     """Thread/async-safe GCRA rate limiter for tests and single-instance fallback."""
 
     def __init__(self) -> None:
+        # Insertion order doubles as recency order: entries are re-inserted on every update.
         self._tats: dict[str, float] = {}
         self._lock = asyncio.Lock()
+        self._last_prune = -math.inf
 
     async def check(
         self,
@@ -66,6 +72,15 @@ class InMemoryGcraRateLimiter:
         burst_tol = burst * emission
         key = f"rl:{route_class}:{principal_key}"
         async with self._lock:
+            if (
+                len(self._tats) >= _MAX_INMEMORY_RL_KEYS
+                and now_seconds - self._last_prune >= _PRUNE_INTERVAL_SECONDS
+            ):
+                # Full scan at most once per interval, never on every call.
+                self._last_prune = now_seconds
+                expired = [k for k, v in self._tats.items() if v <= now_seconds]
+                for k in expired:
+                    del self._tats[k]
             tat = self._tats.get(key, now_seconds)
             new_tat = max(tat, now_seconds) + emission
             diff = new_tat - now_seconds
@@ -80,6 +95,10 @@ class InMemoryGcraRateLimiter:
                     retry_after_seconds=retry_after,
                     source="memory_fallback",
                 )
+            self._tats.pop(key, None)
+            if len(self._tats) >= _MAX_INMEMORY_RL_KEYS:
+                # Hard bound: evict the least recently updated entry (O(1)).
+                del self._tats[next(iter(self._tats))]
             self._tats[key] = new_tat
             remaining = max(0, math.floor(burst - (diff / emission) + 1e-9))
             reset_after = max(1, math.ceil(diff))

@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from prahari.adapters.config_files import default_sop_config
 from prahari.adapters.notify.notices import HoldNoticeRenderInput, NoticeRenderer, render_hold_notice
 from prahari.core.errors import InvalidStateTransitionError, SopViolationError
 from prahari.core.timeutil import IST, DayCounting
@@ -37,7 +38,6 @@ from prahari.domain.holds import (
     validate_rejection,
     validate_second_approval,
 )
-from prahari.domain.sop_config import default_sop_config
 
 
 def test_sop_notice_slas_and_ist_midnight_boundaries() -> None:

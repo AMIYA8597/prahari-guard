@@ -9,20 +9,23 @@ from uuid import uuid4
 
 import pytest
 from pydantic import SecretStr
+from redis.asyncio import BlockingConnectionPool
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import NoScriptError
 
+from prahari.adapters.auth.nonce_store import ResilientNonceStore
 from prahari.adapters.auth.rate_limit import InMemoryGcraRateLimiter, RedisGcraRateLimiter
 from prahari.adapters.auth.token_revocation import (
     InMemoryTokenRevocationStore,
     ResilientTokenRevocationStore,
 )
 from prahari.adapters.features.memory import InMemoryFeatureStore
-from prahari.adapters.features.redis_client import RedisPoolManager, create_redis_client
+from prahari.adapters.features.redis_client import RedisPoolManager, build_redis_client, create_redis_client
 from prahari.adapters.features.redis_store import RedisFeatureStore
 from prahari.adapters.features.resilient import ResilientFeatureStore
 from prahari.ports.feature_store import FeatureReadQuery, PaymentAttemptEvent, PaymentExecutedEvent
 from tests.conftest import make_test_settings
+from tests.factories.auth_fakes import FakeNonceStore
 
 
 class _StubRedis:
@@ -60,8 +63,12 @@ class _StubRedis:
         return b'{"out_count_1h": 1}'
 
     async def set(self, key: str, value: str, **kwargs: Any) -> bool:
+        if self.hang_next:
+            await asyncio.sleep(1.0)
         if self.fail_next:
             raise RedisConnectionError("simulated redis down")
+        if kwargs.get("nx") and key in self.kv:
+            return False
         self.last_set_kwargs = {"key": key, "value": value, **kwargs}
         self.kv[key] = value.encode("utf-8")
         return True
@@ -273,14 +280,113 @@ async def test_redis_feature_store_lua_writes_timeout_and_pool_manager() -> None
         )
     )
 
-    # Client factory & pool manager
-    cfg = make_test_settings(REDIS_URL=SecretStr("redis://127.0.0.1:6379/0"), FEATURE_STORE_TIMEOUT_MS=25)
+    # Client factory & pool manager with bounded max_connections
+    cfg = make_test_settings(
+        REDIS_URL=SecretStr("redis://127.0.0.1:6379/0"),
+        FEATURE_STORE_TIMEOUT_MS=25,
+        REDIS_MAX_CONNECTIONS=24,
+    )
     client = create_redis_client(cfg)
     assert client is not None
+    assert client.connection_pool.max_connections == 24
     await client.aclose()
 
-    mgr = RedisPoolManager("redis://127.0.0.1:6379/0", socket_timeout_seconds=0.2)
+    mgr = RedisPoolManager("redis://127.0.0.1:6379/0", socket_timeout_seconds=0.2, max_connections=16)
     old_client = mgr.client
+    assert old_client.connection_pool.max_connections == 16
     new_client = await mgr.reconnect()
     assert new_client is not old_client
+    assert new_client.connection_pool.max_connections == 16
     await mgr.aclose()
+
+
+async def test_inmemory_rate_limiter_prunes_expired_entries() -> None:
+    limiter = InMemoryGcraRateLimiter()
+    for i in range(10_005):
+        await limiter.check(
+            principal_key=f"p-{i}",
+            route_class="default",
+            rate_per_sec=10,
+            burst=10,
+            now_seconds=100.0,
+        )
+    # Hard bound: the least recently updated principals are evicted beyond 10k live keys.
+    assert len(limiter._tats) == 10_000
+    assert "rl:default:p-0" not in limiter._tats
+    assert "rl:default:p-10004" in limiter._tats
+    await limiter.check(
+        principal_key="p-new",
+        route_class="default",
+        rate_per_sec=10,
+        burst=10,
+        now_seconds=200.0,
+    )
+    assert len(limiter._tats) == 1
+
+
+async def test_inmemory_rate_limiter_prune_scan_is_throttled() -> None:
+    limiter = InMemoryGcraRateLimiter()
+    for i in range(10_000):
+        await limiter.check(
+            principal_key=f"p-{i}", route_class="default", rate_per_sec=1, burst=5, now_seconds=100.0
+        )
+    # All keys still live (TAT 101.0): one scan at t=100.5, none again within the interval.
+    await limiter.check(
+        principal_key="x-1", route_class="default", rate_per_sec=1, burst=5, now_seconds=100.5
+    )
+    assert limiter._last_prune == 100.5
+    await limiter.check(
+        principal_key="x-2", route_class="default", rate_per_sec=1, burst=5, now_seconds=100.9
+    )
+    assert limiter._last_prune == 100.5
+    assert len(limiter._tats) == 10_000
+    # Recently updated principal survives eviction; its limit state is kept.
+    assert "rl:default:x-2" in limiter._tats
+
+
+async def test_resilient_nonce_store_replay_and_timeout_fallback() -> None:
+    stub = _StubRedis()
+    fallback = FakeNonceStore()
+    store = ResilientNonceStore(stub, fallback, timeout_seconds=0.05)  # type: ignore[arg-type]
+    cid = uuid4()
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+
+    assert await store.check_and_record(cid, "nonce-abc-12345678", now, 600) is True
+    assert await store.check_and_record(cid, "nonce-abc-12345678", now, 600) is False
+
+    # Timeout falls back cleanly to durable store and rejects replay
+    stub.hang_next = True
+    assert await store.check_and_record(cid, "nonce-fb-12345678", now, 600) is True
+    assert await store.check_and_record(cid, "nonce-fb-12345678", now, 600) is False
+
+
+async def test_resilient_nonce_store_rejects_replay_when_redis_degrades_after_first_use() -> None:
+    """A nonce first accepted via Redis must still be rejected when Redis later times out or fails."""
+    stub = _StubRedis()
+    durable = FakeNonceStore()
+    store = ResilientNonceStore(stub, durable, timeout_seconds=0.05)  # type: ignore[arg-type]
+    cid = uuid4()
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+
+    assert await store.check_and_record(cid, "nonce-dual-1234567", now, 600) is True
+    assert (cid, "nonce-dual-1234567") in durable.seen
+
+    stub.hang_next = True
+    assert await store.check_and_record(cid, "nonce-dual-1234567", now, 600) is False
+    stub.hang_next = False
+    stub.fail_next = True
+    assert await store.check_and_record(cid, "nonce-dual-1234567", now, 600) is False
+    stub.fail_next = False
+
+    # Nonce recorded only durably (during an outage) is rejected even though Redis accepts it.
+    durable.seen.add((cid, "nonce-outage-12345"))
+    assert await store.check_and_record(cid, "nonce-outage-12345", now, 600) is False
+
+
+async def test_redis_client_uses_bounded_blocking_pool() -> None:
+    client = build_redis_client("redis://127.0.0.1:6379/0", socket_timeout_seconds=0.2, max_connections=8)
+    pool = client.connection_pool
+    assert isinstance(pool, BlockingConnectionPool)
+    assert pool.max_connections == 8
+    assert pool.timeout == 0.2
+    await client.aclose()

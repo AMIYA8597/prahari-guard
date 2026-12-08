@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from prahari import __version__
 from prahari.adapters.db.engine import create_db_engine
+from prahari.adapters.storage.local_evidence import FailClosedMalwareScanner
 from prahari.core.crypto import constant_time_eq
 from prahari.core.errors import DependencyUnavailableError, UnauthenticatedError
 from prahari.settings import Settings
@@ -68,12 +69,26 @@ async def health_ready(request: Request) -> dict[str, Any]:
             raise DependencyUnavailableError(msg)
         redis_status = "ok"
 
+    components: dict[str, str] = {
+        "db": "ok",
+        "redis": redis_status,
+    }
+    scanner = FailClosedMalwareScanner(
+        clamd_host=settings.CLAMD_HOST,
+        clamd_port=settings.CLAMD_PORT,
+        clamd_socket=settings.CLAMD_SOCKET,
+        timeout_seconds=min(settings.EVIDENCE_SCAN_TIMEOUT_SECONDS, 2.0),
+    )
+    # Blank values (e.g. compose `CLAMD_HOST: ${CLAMD_HOST:-}`) mean "not configured".
+    if scanner.clamd_configured:
+        if not await scanner.ping():
+            msg = "ClamAV clamd readiness check failed"
+            raise DependencyUnavailableError(msg)
+        components["clamd"] = "ok"
+
     return {
         "status": "ready",
-        "components": {
-            "db": "ok",
-            "redis": redis_status,
-        },
+        "components": components,
     }
 
 

@@ -10,6 +10,7 @@ from hypothesis import settings
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 from hypothesis.strategies import booleans, integers, sampled_from
 
+from prahari.adapters.config_files import default_sop_config
 from prahari.core.timeutil import deadline, notice_due
 from prahari.domain.enums import (
     AccountStatus,
@@ -37,7 +38,6 @@ from prahari.domain.holds import (
     validate_rejection,
     validate_second_approval,
 )
-from prahari.domain.sop_config import default_sop_config
 
 
 class SopHoldStateMachine(RuleBasedStateMachine):
