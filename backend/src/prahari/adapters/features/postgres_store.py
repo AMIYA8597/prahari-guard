@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import statistics
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -38,6 +39,7 @@ from prahari.ports.feature_store import (
     FeatureReadResult,
     PaymentAttemptEvent,
     PaymentExecutedEvent,
+    ReferenceSignals,
 )
 
 
@@ -96,7 +98,6 @@ async def _fetch_payer_history(
 ) -> tuple[Welford, int | None, bool]:
     now = query.now
     cutoff_30d = now - timedelta(days=30)
-    cutoff_72h = now - timedelta(hours=72)
 
     settled_debits = (
         await conn.execute(
@@ -114,30 +115,58 @@ async def _fetch_payer_history(
     ).all()
 
     welford = Welford()
-    daily_30d: dict[str, int] = {}
-    cutoff_30d_day = cutoff_30d.astimezone(IST).date().isoformat()
+    for amt, _occ in settled_debits:
+        welford = welford.push(math.log1p(max(int(amt), 0) / 100.0))
+    median_30d = _median_daily_outflow_30d(settled_debits, now=now)
+    return welford, median_30d, await _fetch_liquidity_72h(conn, query)
+
+
+def _median_daily_outflow_30d(settled_debits: Sequence[Any], *, now: datetime) -> int | None:
+    """Median of per-IST-day settled debit totals over the trailing 30 days (inclusive of today)."""
+    cutoff_30d_day = (now - timedelta(days=30)).astimezone(IST).date().isoformat()
     today_ist = now.astimezone(IST).date().isoformat()
+    daily_30d: dict[str, int] = {}
     for amt, occ in settled_debits:
-        amt_int = int(amt)
-        welford = welford.push(math.log1p(max(amt_int, 0) / 100.0))
         day_iso = occ.astimezone(IST).date().isoformat()
         if cutoff_30d_day <= day_iso <= today_ist:
-            daily_30d[day_iso] = daily_30d.get(day_iso, 0) + amt_int
-    median_30d = int(statistics.median(daily_30d.values())) if daily_30d else None
+            daily_30d[day_iso] = daily_30d.get(day_iso, 0) + int(amt)
+    return int(statistics.median(daily_30d.values())) if daily_30d else None
 
+
+async def _fetch_liquidity_72h(conn: AsyncConnection, query: FeatureReadQuery) -> bool:
+    now = query.now
     liq_row = (
         await conn.execute(
             select(liquidity_events.c.id)
             .where(
                 liquidity_events.c.tenant_id == query.tenant_id,
                 liquidity_events.c.customer_id == query.payer_customer_id,
-                liquidity_events.c.occurred_at >= cutoff_72h,
+                liquidity_events.c.occurred_at >= now - timedelta(hours=72),
                 liquidity_events.c.occurred_at <= now,
             )
             .limit(1)
         )
     ).first()
-    return welford, median_30d, (liq_row is not None)
+    return liq_row is not None
+
+
+async def _fetch_median_daily_outflow_30d(conn: AsyncConnection, query: FeatureReadQuery) -> int | None:
+    """Fetch only the 30-day settled-debit window needed for the daily-outflow median."""
+    now = query.now
+    rows = (
+        await conn.execute(
+            select(transactions.c.amount_paise, transactions.c.occurred_at).where(
+                transactions.c.tenant_id == query.tenant_id,
+                transactions.c.account_id == query.payer_account_id,
+                transactions.c.direction == "DEBIT",
+                transactions.c.status == "COMPLETED",
+                # One extra day covers the IST start-of-day boundary of the 30-day window.
+                transactions.c.occurred_at >= now - timedelta(days=31),
+                transactions.c.occurred_at <= now,
+            )
+        )
+    ).all()
+    return _median_daily_outflow_30d(rows, now=now)
 
 
 async def _fetch_payee_signals(
@@ -379,12 +408,34 @@ class PostgresFeatureStore:
         return FeatureReadResult(features=snapshot, degraded=False, source="postgres")
 
     async def record_payment_attempt(self, event: PaymentAttemptEvent) -> None:
-        """No-op for Postgres store: payment_decisions & payee_edges are written in the same UoW."""
+        """No-op for Postgres store: velocity is read from the persisted `payment_decisions` rows."""
         _ = event
 
     async def record_payment_executed(self, event: PaymentExecutedEvent) -> None:
-        """No-op for Postgres store: transactions & payee_edges are updated in the same UoW."""
+        """No-op for Postgres store: `payee_edges` is upserted by the payments repository in the
+        EXECUTED transition transaction, and settled debits arrive through transaction ingest."""
         _ = event
+
+    async def read_reference_signals(self, query: FeatureReadQuery) -> ReferenceSignals:
+        """Read only the authoritative reference signals (no velocity or Welford scans)."""
+        async with tenant_tx(self._engine, query.tenant_id) as conn:
+            liquidity = await _fetch_liquidity_72h(conn, query)
+            median_30d = await _fetch_median_daily_outflow_30d(conn, query)
+            payee = await _fetch_payee_signals(conn, query)
+        return ReferenceSignals(
+            liquidity_event_72h=liquidity,
+            payer_median_daily_outflow_30d_paise=median_30d,
+            payee_payment_count=payee["payee_payment_count"],
+            payee_total_paise=payee["payee_total_paise"],
+            payee_whitelisted_effective=payee["payee_whitelisted_effective"],
+            payee_local_mule_score=payee["payee_local_mule_score"],
+            payee_consortium_level=payee["payee_consortium_level"],
+            payee_mobile_risk_level=payee["payee_mobile_risk_level"],
+            payee_revoked_mobile=payee["payee_revoked_mobile"],
+            payee_account_age_days=payee["payee_account_age_days"],
+            payee_account_type_class=payee["payee_account_type_class"],
+            payee_verified_merchant=payee["payee_verified_merchant"],
+        )
 
     async def compute_mule_features(
         self,

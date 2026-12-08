@@ -20,6 +20,7 @@ Generate keys with: `uv run python backend/scripts/gen_keys.py` (prints 32-byte 
 | `REDIS_URL` | Online features, nonces, rate limits | `redis://127.0.0.1:6379/0` (remote `rediss://…`) | optional |
 | `FEATURE_STORE_IMPL` | `memory` \| `redis` \| `postgres` \| `resilient` | `resilient` | all |
 | `FEATURE_STORE_TIMEOUT_MS` | Redis call timeout | `25` | all |
+| `FEATURE_STORE_REFERENCE_TIMEOUT_MS` | Budget for the concurrent Postgres reference-signal read (consortium, mobile risk, mule score, payee account, whitelist, liquidity, outflow median). On timeout the decision is marked `degraded` | `60` | all |
 | `SCORE_BUDGET_MS` | Scoring time budget | `80` | all |
 | `DECISION_PERSIST_MODE` | `sync` \| `async` | `sync` | all |
 | `SUPABASE_URL` | Supabase project URL | `http://127.0.0.1:54321` | all |

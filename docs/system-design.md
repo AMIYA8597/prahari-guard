@@ -44,7 +44,7 @@ These are interview-grade back-of-envelope numbers; the demo runs far smaller.
 - **National scale.** UPI processed about 824 million transactions a day in November 2026 — about **9,500 per second on average**; peaks are several times higher.
 - **One large bank as remitter** (illustrative assumption: 20% of national debits): ≈ 1,900 TPS average, design peak ≈ 6,000 TPS.
 - **Decision record size** ≈ 1.5 KB with feature snapshot → 1,900 × 86,400 × 1.5 KB ≈ **246 GB/day**. Implication: monthly partitions, hot window in Postgres (days), cold storage in object storage as Parquet, analytics in a columnar store.
-- **Online feature reads per decision:** one Redis round trip (one Lua script returns payer + payee features).
+- **Online feature reads per decision:** one Redis round trip (Lua script for streaming counters), run concurrently with one Postgres reference-signal read.
 - **Demo scale (free tier):** 5 synthetic banks, ~50,000 accounts, ~1–2 million transactions kept *outside* Supabase as Parquet (Layer 2); only demo slices (≤ 200k rows) are loaded into the free database to stay within its size cap.
 
 ## S3. Architecture
@@ -140,10 +140,10 @@ Rationale (ADR-0001): one deployable keeps the free tier viable and makes transa
 2. Middleware: request id, body-size limit, signature + timestamp + nonce verification, rate limit.
 3. Idempotency: if a decision with this `(tenant_id, txn_ref)` exists → same payload hash returns the stored response (`200`, header `Idempotent-Replayed: true`); different payload → `409 idempotency_conflict`.
 4. Normalise payee identifiers → blind index (bank-local) and consortium `net_id` (keyed hash).
-5. **One** feature-store call (Lua) returns payer windows, Welford stats, first-time-payee flag, whitelist state, payee counters, cached mule score; **one** DB read (cached in-process for 30 s) returns customer controls (kill switch, trusted contact, birth year, PwD flag, language); consortium level and mobile-risk level come from the feature store cache (refreshed by jobs).
+5. Feature read, two concurrent calls: **one** Redis Lua call returns the streaming counters (payer velocity windows, new payees in 7d, Welford stats), and **one** Postgres reference read (`PostgresFeatureStore.read_reference_signals`, budget `FEATURE_STORE_REFERENCE_TIMEOUT_MS`) returns the system-of-record signals: liquidity event in 72h, 30-day daily-outflow median, payee edge history (first-time flag, count, total; the larger of the Redis and Postgres counts wins), whitelist state, local mule score, consortium level, mobile-risk level and revocation, and payee account age, type and merchant flag. If the reference read fails or times out, the snapshot is marked `degraded=true`. **One** more DB read (cached in-process for 30 s) returns customer controls (kill switch, trusted contact, birth year, PwD flag, language).
 6. Payer model (baseline or champion) → score + top contributing reasons. Payee score = max(local mule score, consortium-derived score) with reasons.
 7. Policy evaluation → action, obligations, delay seconds, reason codes, customer message template.
-8. Single DB transaction: insert `payment_decisions` row (state per action), update `payee_edges`, insert `outbox` event `payment.decided`, append audit entry.
+8. Single DB transaction: insert `payment_decisions` row (state per action), insert `outbox` event `payment.decided`, append audit entry. `payee_edges` (payment count, total, last paid) is upserted later, inside the transaction of the transition to `EXECUTED`, so it counts only executed payments.
 9. Update online counters for the attempt (async, fire-and-forget with error metric; counters for completed payments are updated on the outcome callback).
 10. Return response with `Server-Timing` header (`feat`, `model`, `policy`, `db`, `total`).
 11. Shadow models (if registered) score off the critical path in a job and write `shadow_scores`.

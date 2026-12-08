@@ -80,6 +80,8 @@ class Settings(BaseSettings):
     REDIS_MAX_CONNECTIONS: int = Field(default=50, ge=2, le=500)
     FEATURE_STORE_IMPL: Literal["memory", "redis", "postgres", "resilient"] = "resilient"
     FEATURE_STORE_TIMEOUT_MS: int = Field(default=25, ge=5, le=500)
+    # Budget for the concurrent Postgres reference-signal read (kept within SCORE_BUDGET_MS).
+    FEATURE_STORE_REFERENCE_TIMEOUT_MS: int = Field(default=60, ge=5, le=500)
     SCORE_BUDGET_MS: int = Field(default=80, ge=10, le=1000)
     DECISION_PERSIST_MODE: Literal["sync", "async"] = "sync"
 

@@ -8,7 +8,7 @@ from uuid import UUID
 
 from sqlalchemy import and_, insert, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from prahari.adapters.db import tables
 from prahari.adapters.db.audit import AuditWriteInput, append_audit_entry
@@ -96,6 +96,40 @@ def _row_to_model(row: Any) -> ModelRecord:
         status=str(row.status),
         created_at=row.created_at,
         promoted_at=row.promoted_at,
+    )
+
+
+async def _upsert_payee_edge_on_execution(conn: AsyncConnection, *, decision_row: Any, at: datetime) -> None:
+    """Record an executed payment on the payer->payee edge inside the decision transaction.
+
+    `payee_edges` is the durable source for `first_time_payee`, `payee_payment_count`,
+    `payee_total_paise` and `new_payees_7d`. A whitelist-created row keeps its
+    `first_seen_at` and whitelist columns; only the payment aggregates move.
+    """
+    stmt = pg_insert(tables.payee_edges).values(
+        tenant_id=decision_row.tenant_id,
+        payer_account_id=decision_row.payer_account_id,
+        payee_bidx=bytes(decision_row.payee_bidx),
+        first_seen_at=at,
+        last_paid_at=at,
+        payment_count=1,
+        total_paise=int(decision_row.amount_paise),
+        whitelisted_at=None,
+        whitelist_effective_at=None,
+    )
+    await conn.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[
+                tables.payee_edges.c.tenant_id,
+                tables.payee_edges.c.payer_account_id,
+                tables.payee_edges.c.payee_bidx,
+            ],
+            set_={
+                "last_paid_at": stmt.excluded.last_paid_at,
+                "payment_count": tables.payee_edges.c.payment_count + 1,
+                "total_paise": tables.payee_edges.c.total_paise + stmt.excluded.total_paise,
+            },
+        )
     )
 
 
@@ -465,6 +499,9 @@ class PostgresPaymentsRepository:
             if updated is None:
                 msg = f"Concurrent update conflict for payment decision {cmd.decision_id}"
                 raise ConflictError(msg)
+
+            if cmd.to_state is PaymentState.EXECUTED:
+                await _upsert_payee_edge_on_execution(conn, decision_row=updated, at=cmd.state_changed_at)
 
             await conn.execute(
                 insert(tables.payment_events).values(

@@ -87,6 +87,50 @@ class TransactionFeatureEvent:
     is_settled: bool = True
 
 
+REFERENCE_SIGNAL_FIELDS: tuple[str, ...] = (
+    "liquidity_event_72h",
+    "payer_median_daily_outflow_30d_paise",
+    "first_time_payee",
+    "payee_payment_count",
+    "payee_total_paise",
+    "payee_whitelisted_effective",
+    "payee_local_mule_score",
+    "payee_consortium_level",
+    "payee_mobile_risk_level",
+    "payee_revoked_mobile",
+    "payee_account_age_days",
+    "payee_account_type_class",
+    "payee_verified_merchant",
+)
+"""`fs-1` fields owned by authoritative reference data (Postgres), not by streaming counters."""
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceSignals:
+    """Authoritative payer-context and payee-risk signals read from the system of record."""
+
+    liquidity_event_72h: bool
+    payer_median_daily_outflow_30d_paise: int | None
+    payee_payment_count: int
+    payee_total_paise: int
+    payee_whitelisted_effective: bool
+    payee_local_mule_score: float | None
+    payee_consortium_level: str | None
+    payee_mobile_risk_level: str | None
+    payee_revoked_mobile: bool
+    payee_account_age_days: int | None
+    payee_account_type_class: str
+    payee_verified_merchant: bool
+
+
+class ReferenceSignalReader(Protocol):
+    """Reads `REFERENCE_SIGNAL_FIELDS` from the system of record for one scoring query."""
+
+    async def read_reference_signals(self, query: FeatureReadQuery) -> ReferenceSignals:
+        """Return authoritative reference signals for the payer/payee in `query`."""
+        ...
+
+
 class FeatureStore(Protocol):
     """Unified port implemented by InMemory, Redis, Postgres, and Resilient stores."""
 

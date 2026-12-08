@@ -357,3 +357,33 @@ Next: Execute CI Docker Postgres/Redis `poe test-int`, container image build che
 - Config root (review findings 6–7): new `prahari.adapters.config_files` resolves SOP/policy/model/notice files from one root, `PRAHARI_CONFIG_DIR` (image sets `/app/config`) or `backend/config` in a source checkout, with no cwd probing. `load_sop_config`/`default_sop_config` moved there out of `domain/sop_config.py` (now schema only, R17); imports updated in repos, scenario runner and test factories; dead `_DEFAULT_SOP_PATH`/`_DEFAULT_NOTICES_DIR`/`_BACKEND_ROOT` removed. Test: `tests/unit/test_config_files.py`.
 - CI DAST job: uvicorn bound back to `127.0.0.1` (ZAP uses `--network host`).
 - Results: `poe check` `277 passed`; `poe cov` overall `85.68%`, domain `94.18%`.
+
+### P0 fix — live scoring signal integrity (2026-12-08)
+Plan followed: yes. Scope: `docs/CODEBASE_MAP.md` §12 items 1–2.
+Done:
+- `ResilientFeatureStore` takes an optional `ReferenceSignalReader` (new port in `ports/feature_store.py`, implemented by `PostgresFeatureStore.read_reference_signals`).
+  - Each scoring read now runs the Redis Lua read (streaming counters) and the Postgres reference read concurrently.
+  - Postgres supplies the system-of-record signals: liquidity in 72h, 30-day outflow median, payee edge history, whitelist, mule score, consortium level, mobile risk and revocation, and payee account age, type and merchant flag. Payee edge counts take the larger of the Redis and Postgres values.
+  - A failed or timed-out reference read returns the snapshot with `degraded=true`, so policy applies degraded-mode rules instead of trusting missing signals. If the primary fails, the reference read is cancelled and the full Postgres fallback is used, as before.
+  - New setting `FEATURE_STORE_REFERENCE_TIMEOUT_MS` (default 60).
+  - `build_feature_store` wires Postgres as the reference reader whenever Redis is used. That covers `resilient` mode and also `redis` mode, which previously ran on bare caches.
+- `PostgresPaymentsRepository.transition_decision` upserts `payee_edges` (`payment_count + 1`, `total_paise + amount`, `last_paid_at`) inside the EXECUTED transition transaction. A whitelist-created edge keeps `first_seen_at` and its whitelist columns.
+- `postgres_store`: the daily-outflow median and the 72h liquidity lookup are factored into helpers shared by the full read and the reference read. Query order of the full read is unchanged.
+Files changed:
+- `backend/src/prahari/{ports/feature_store.py, adapters/features/{resilient,postgres_store}.py, adapters/db/repositories/payments_repo.py, workers/bootstrap.py, settings.py}`
+- `backend/.env.example`
+- `docs/{system-design,configuration,CODEBASE_MAP,progress}.md`
+Commands run and results: lint=ok, mypy=ok (151 files), pre-commit on changed files=ok, `poe check`=290 passed (38 deselected), coverage overall=85.87%, domain=93.83%. `poe test-int` was NOT_RUN_ENV (Docker Desktop daemon stopped), so the `payee_edges` upsert has not been executed against a live Postgres.
+Key tests added (`tests/unit/test_reference_signals.py`):
+- merge overlay
+- payee-history max rule
+- reference failure or timeout gives a degraded snapshot
+- primary failure cancels the in-flight reference read
+- Postgres reference read query set
+- bootstrap wiring for `resilient` and `redis`
+- the EXECUTED transition upserts `payee_edges` with the expected `ON CONFLICT` clause, and other transitions don't
+Open issues / risks:
+- Scoring now does one extra Postgres round trip, running in parallel with Redis. On remote Supabase that read may exceed 60 ms and mark decisions `degraded`. Tune `FEATURE_STORE_REFERENCE_TIMEOUT_MS` against the `degraded=true` decision rate after deploy.
+- `payee_edges` has no history before this change. Until Redis or new executions warm it, known payees may still look first-time. The max-merge with Redis limits this.
+- The Redis `set_*_cache` helpers and the matching Lua fields are now unused on the scoring path, but they are left in place.
+- `FEATURE_STORE_IMPL=redis` without a Redis client still falls back to `InMemoryFeatureStore` (separate finding).

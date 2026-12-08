@@ -70,14 +70,18 @@ def build_feature_store(
         return InMemoryFeatureStore()
     if impl == "postgres":
         return PostgresFeatureStore(db_engine)
-    if impl == "redis":
-        return InMemoryFeatureStore() if redis_client is None else RedisFeatureStore(redis_client)
+    if impl == "redis" and redis_client is None:
+        return InMemoryFeatureStore()
     pg = PostgresFeatureStore(db_engine)
     if redis_client is not None:
+        # Redis owns only streaming counters; reference signals always come from Postgres,
+        # the system of record, so live scoring never runs on unpopulated Redis caches.
         return ResilientFeatureStore(
             primary=RedisFeatureStore(redis_client),
-            fallback=pg,
+            fallback=pg if impl == "resilient" else None,
             timeout_ms=settings.FEATURE_STORE_TIMEOUT_MS,
+            reference=pg,
+            reference_timeout_ms=settings.FEATURE_STORE_REFERENCE_TIMEOUT_MS,
         )
     return pg
 
