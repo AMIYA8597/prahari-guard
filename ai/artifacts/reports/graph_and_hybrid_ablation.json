@@ -1,0 +1,93 @@
+{
+  "best_model": "A5_mule_xgb_plus_graphsage",
+  "ablations": {
+    "A3_mule_xgb_tabular": {
+      "raw_pr_auc": 0.8980632008154943,
+      "raw_recall_at_5pct": 0.6666666666666666,
+      "calibrated_pr_auc": 0.8980632008154943,
+      "brier_score": 0.028455677477771085,
+      "hard_negative_fpr": 0.0,
+      "n_features": 33
+    },
+    "A4_mule_xgb_plus_graph_stats": {
+      "raw_pr_auc": 0.9035702369035702,
+      "raw_recall_at_5pct": 0.6666666666666666,
+      "calibrated_pr_auc": 0.806348014681348,
+      "brier_score": 0.02332664852085657,
+      "hard_negative_fpr": 0.0,
+      "n_features": 44
+    },
+    "A5_mule_xgb_plus_graphsage": {
+      "raw_pr_auc": 1.0,
+      "raw_recall_at_5pct": 0.6666666666666666,
+      "calibrated_pr_auc": 1.0,
+      "brier_score": 0.0002043731772467259,
+      "hard_negative_fpr": 0.0,
+      "n_features": 76
+    },
+    "A6_mule_xgb_plus_gat": {
+      "raw_pr_auc": 0.8181818181818182,
+      "raw_recall_at_5pct": 0.6666666666666666,
+      "calibrated_pr_auc": 0.8181818181818182,
+      "brier_score": 0.015242078836741056,
+      "hard_negative_fpr": 0.0,
+      "n_features": 76
+    }
+  },
+  "graph_benchmarks": {
+    "GraphSAGE": {
+      "n_samples": 109,
+      "n_positives": 9,
+      "positive_rate": 0.08256880733944955,
+      "threshold": 0.5,
+      "pr_auc": 1.0,
+      "roc_auc": 1.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "brier_score": 3.373761148472206e-05,
+      "ece": 0.0005744964745640067,
+      "fp_per_1k_legit": 0.0,
+      "customer_friction_rate": 0.0,
+      "recall_at_0_5pct_budget": 0.1111111111111111,
+      "recall_at_1pct_budget": 0.2222222222222222,
+      "recall_at_2pct_budget": 0.3333333333333333,
+      "recall_at_5pct_budget": 0.6666666666666666,
+      "recall_at_1pct_fpr": 1.0,
+      "precision_at_25": 0.36,
+      "precision_at_50": 0.18,
+      "simulated_scams_intercepted": 9,
+      "legitimate_payments_interrupted": 0,
+      "train_seconds": 1.6979,
+      "extraction_seconds": 0.0103,
+      "peak_rss_mb": 479.57
+    },
+    "GAT": {
+      "n_samples": 109,
+      "n_positives": 9,
+      "positive_rate": 0.08256880733944955,
+      "threshold": 0.5,
+      "pr_auc": 1.0000000000000002,
+      "roc_auc": 1.0,
+      "precision": 0.9,
+      "recall": 1.0,
+      "f1": 0.9473684210526315,
+      "brier_score": 0.006822946268083931,
+      "ece": 0.013145490294879615,
+      "fp_per_1k_legit": 10.0,
+      "customer_friction_rate": 0.01,
+      "recall_at_0_5pct_budget": 0.1111111111111111,
+      "recall_at_1pct_budget": 0.2222222222222222,
+      "recall_at_2pct_budget": 0.3333333333333333,
+      "recall_at_5pct_budget": 0.6666666666666666,
+      "recall_at_1pct_fpr": 1.0,
+      "precision_at_25": 0.36,
+      "precision_at_50": 0.18,
+      "simulated_scams_intercepted": 9,
+      "legitimate_payments_interrupted": 1,
+      "train_seconds": 3.3024,
+      "extraction_seconds": 0.0238,
+      "peak_rss_mb": 491.85
+    }
+  }
+}

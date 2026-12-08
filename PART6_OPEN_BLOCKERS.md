@@ -1,0 +1,15 @@
+# PART 6 — Milestone 0: Open Blockers Register
+
+- **Date**: 2026-12-06 (IST)
+- **Baseline Reference**: `RELEASE_READINESS_STATUS.md`, `OPEN_SECURITY_RISKS.md`, `KNOWN_LIMITATIONS.md`
+
+| Blocker ID | Severity | Category | Description & Evidence | Target Milestone |
+| --- | --- | --- | --- | --- |
+| **P6-BLK-01** | **Critical** | Environment / Infrastructure | `DOCKER_OFFLINE` (`com.docker.service` stopped on Windows 11 host in Part 5) prevented container builds (`backend/Dockerfile`, `web/Dockerfile`), `docker compose` startup, Supabase Postgres startup, and live Redis startup. | **Milestone 1** |
+| **P6-BLK-02** | **Critical** | Live Database & Redis Verification | `24` live PostgreSQL & Redis tests (`23` `@pytest.mark.integration` + `1` `@pytest.mark.redis`-only `test_t_feat_05_live_redis_lua_full_schema_nulls`) have not been executed against live Supabase Postgres (16 migrations) and Redis 7. | **Milestone 2** |
+| **P6-BLK-03** | **High** | Integration Test Drift | Code inspection shows two stale defects in unexecuted integration tests: (1) `backend/tests/integration/test_schema_and_rls.py` does not include `evidence_files` (migration 16) in `TENANT_SCOPED_TABLES` or `ENUM_COLUMN_MAP`; (2) `backend/tests/integration/test_feature_stores_db_redis.py` inserts a non-existent `status` column into `prahari.tenants` (instead of `kind`). | **Milestone 2** |
+| **P6-BLK-04** | **High** | CI & Test Runner Gap | `poe test-int` (`-m "integration or api"`) omits `@pytest.mark.redis`-only `test_t_feat_05_live_redis_lua_full_schema_nulls`, and `.github/workflows/ci.yml` `integration` job does not start Redis (so `test_t_feat_03_differential_memory_postgres_redis` skips silently in CI). | **Milestone 2 / 4** |
+| **P6-BLK-05** | **High** | Supply Chain (`SEC-OPEN-02`) | `web/` has 3 open `npm audit --omit=dev` advisories involving `next` / `postcss` and `zod`, currently masked in CI by `--audit-level=critical`. Exact GHSA/CVE IDs, exploitability, and safe upgrade paths must be established. | **Milestone 3** |
+| **P6-BLK-06** | **Medium** | Live E2E & Performance Coverage | Part 5 Playwright E2E, Locust load test, and endpoint latency baseline all ran against `InMemory*` / `Fake*` repositories rather than live Postgres + Redis + worker containers. | **Milestone 5 & 7** |
+| **P6-BLK-07** | **Medium** | Operational Recovery & Clean Deployment | Backup/restore (`pg_dump`/`pg_restore`, post-restore audit verification, failure recovery) and clean reproducibility from `DEPLOYMENT_GUIDE.md` have not been executed end-to-end. Note `DEPLOYMENT_GUIDE.md` cites `supabase/config.toml` instead of `supabase/config.jsonc`. | **Milestone 8 & 9** |
+| **P6-BLK-08** | **Medium** | Open Production-Promotion Risks (`SEC-OPEN-03/04/05`) | Local/demo uses stubbed `clamd` (`CleanStubScanner` / `FailClosedMalwareScanner`), `.env` base64 symmetric keys instead of KMS/Vault, and HTTP localhost without TLS/WAF/real `aal2` MFA. These bound the maximum permitted release scope to Synthetic Research Demonstration. | **Milestone 6 & 10** |

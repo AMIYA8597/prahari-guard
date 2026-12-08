@@ -1,0 +1,41 @@
+flowchart TB
+    subgraph API["api/ Layer (HTTP Transport & Auth)"]
+        Routers["v1 Routers (payments, cases, evidence, holds, trace, investigator, consortium, admin)"]
+        Security["api/security.py (JWT/HMAC Auth, GCRA Rate Limit, require() RBAC/SoD)"]
+        MW["Middleware (RequestId, Timing, BodyLimit, SecurityHeaders, CORS)"]
+    end
+
+    subgraph App["application/ Layer (Use Cases & UoW)"]
+        ScoringApp["PaymentScoringService"]
+        CaseApp["Case & Alert Service"]
+        HoldApp["Hold Maker-Checker Service"]
+        TraceApp["Golden-Hour Trace Service"]
+        InvApp["Investigator Service"]
+        EvApp["Evidence Quarantine Service"]
+    end
+
+    subgraph Domain["domain/ Layer (Pure Python — Zero I/O)"]
+        PayDom["payments & scoring"]
+        PolDom["policy & SOP rules (rbi_draft_2026_09_11)"]
+        HoldDom["holds & SoD state transitions"]
+        TraceDom["bounded BFS trace solver"]
+        AuthDom["authz (38 Permissions, ROLE_PERMISSIONS)"]
+        ConsDom["consortium hashes & ring detector"]
+    end
+
+    subgraph Ports["ports/ Layer (Protocols)"]
+        RepoPorts["Repository, Clock, FeatureStore, PayerModel, Investigator, Queue Ports"]
+    end
+
+    subgraph Adapters["adapters/ Layer (Infrastructure Implementations)"]
+        PgRepos["SQLAlchemy Core Async Postgres Repos (tenant_tx)"]
+        FeatStore["Redis / Postgres / Memory Feature Store"]
+        ModelBridge["YAML Baseline & AI ONNX Payer Adapter"]
+        InvBridge["LangGraph / Grounded Fallback Synthesizer"]
+        NotifySink["Simulated Notice & Webhook Sink"]
+    end
+
+    MW --> Security --> Routers --> App
+    App --> Domain
+    App --> Ports
+    Adapters -.->|"implements"| Ports

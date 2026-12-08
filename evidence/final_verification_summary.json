@@ -1,0 +1,46 @@
+{
+  "verified_at_utc": "2026-12-05T18:44:35Z",
+  "release_classification": "CONDITIONAL_GO_RESEARCH_DEMO",
+  "backend": {
+    "ruff_format_check_files": 219,
+    "ruff_lint": "pass",
+    "mypy_strict_source_files": 143,
+    "unit_property_api_security_passed": 254,
+    "deselected_from_default_pytest": 28,
+    "e2e_scenarios_passed": 3,
+    "perf_tests_passed": 1,
+    "live_db_redis_integration_status": "NOT_RUN_ENV (DOCKER_OFFLINE)",
+    "live_db_redis_deselected_count": 24,
+    "coverage_overall_pct": 85.87,
+    "coverage_domain_pct": 93.39,
+    "bandit_issues": 0,
+    "pip_audit_vulns": 0
+  },
+  "ai": {
+    "ruff_lint": "pass",
+    "bandit_issues": 0,
+    "pytest_passed": 41,
+    "onnx_cpu_latency_ms": {
+      "p50": 1.434,
+      "p95": 2.12,
+      "p99": 2.4062,
+      "mean": 1.5195
+    }
+  },
+  "web": {
+    "tsc_errors": 0,
+    "eslint_warnings": 0,
+    "vitest_files_passed": 6,
+    "vitest_tests_passed": 28,
+    "next_build_routes": 29,
+    "playwright_e2e_passed": 6,
+    "npm_audit_omit_dev_vulns": 3
+  },
+  "supply_chain_and_load": {
+    "gitleaks_leaks": 0,
+    "sbom_components": 1131,
+    "locust_requests": 593,
+    "locust_failures": 0,
+    "locust_rps": 77.601
+  }
+}

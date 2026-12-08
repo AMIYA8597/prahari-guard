@@ -1,0 +1,7 @@
+{
+  "model_version": "payer-lgbm-v1",
+  "onnx_artifact_path": "D:\\work\\prahari-Guard\\ai\\artifacts\\models\\payer-lgbm-v1.onnx",
+  "onnx_artifact_sha256": "83059c3a2013335aa6266f22ac6d6ee6197062ad4180304ad7f44bdb0f7b01fb",
+  "max_abs_diff": 8.745678890809128e-08,
+  "parity_ok": true
+}

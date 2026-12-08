@@ -1,0 +1,15 @@
+flowchart LR
+    ScamGen["Synthetic ScamWorld Generator (ai/data/)"] -->|"Leakage Guard + Temporal Split"| Train["Trainers: LightGBM, XGBoost, MLP, GraphSAGE, GAT"]
+    Train --> Export["ONNX Exporter + JSON Calibrator + SHAP Explainer"]
+    Export --> Manifest["Signed/Hashed Model Manifest (.manifest.json)"]
+
+    TxEvent["POST /v1/payments/score"] --> Feat["Feature Assembly (FeatureStorePort + SQL Features)"]
+    Feat --> Policy["Active Tenant Policy YAML + Model Provider Config"]
+    Manifest --> ONNXEval["LocalPayerRiskProvider (ONNX Runtime)"]
+    Feat --> ONNXEval
+    ONNXEval -->|"Invalid / Missing / Timeout"| YAMLFallback["BaselinePayerModel (YAML Fallback)"]
+    ONNXEval --> Fusion["Score + Reason Codes + Decision (ALLOW/WARN/DELAY/HOLD_REVIEW)"]
+    YAMLFallback --> Fusion
+
+    CaseBundle["GET /v1/investigator/cases/{id}/evidence-bundle"] -->|"EV: Items + PII Masking + Prompt Sanitizer"| InvGraph["GroundedInvestigatorAgent (LangGraph Read-Only)"]
+    InvGraph -->|"Fail-Closed EV: Citation Verifier"| Draft["[DRAFT — NON-BINDING] Summary + requires_human_review=True"]

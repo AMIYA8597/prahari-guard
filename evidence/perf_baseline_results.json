@@ -1,0 +1,57 @@
+{
+  "measured_at_utc": "2026-12-05T18:32:49.146487+00:00",
+  "host": "127.0.0.1:8019 (uvicorn loopback, InMemory stores)",
+  "endpoint_baseline_ms": {
+    "/health/live": {
+      "n": 50.0,
+      "p50_ms": 1.709,
+      "p95_ms": 4.056,
+      "p99_ms": 4.776,
+      "mean_ms": 2.114
+    },
+    "/v1/alerts": {
+      "n": 50.0,
+      "p50_ms": 2.484,
+      "p95_ms": 4.171,
+      "p99_ms": 4.607,
+      "mean_ms": 2.682
+    },
+    "/v1/cases": {
+      "n": 50.0,
+      "p50_ms": 2.437,
+      "p95_ms": 4.304,
+      "p99_ms": 4.508,
+      "mean_ms": 2.805
+    },
+    "/v1/accounts": {
+      "n": 50.0,
+      "p50_ms": 2.507,
+      "p95_ms": 4.097,
+      "p99_ms": 4.588,
+      "mean_ms": 2.658
+    },
+    "/v1/dashboard/summary": {
+      "n": 50.0,
+      "p50_ms": 2.401,
+      "p95_ms": 3.255,
+      "p99_ms": 3.864,
+      "mean_ms": 2.549
+    },
+    "/v1/traces": {
+      "n": 50.0,
+      "p50_ms": 2.49,
+      "p95_ms": 3.343,
+      "p99_ms": 3.473,
+      "mean_ms": 2.591
+    },
+    "/v1/reports/str": {
+      "n": 50.0,
+      "p50_ms": 2.524,
+      "p95_ms": 3.541,
+      "p99_ms": 4.611,
+      "mean_ms": 2.709
+    }
+  },
+  "locust_exit_code": 0,
+  "locust_csv_stats": "D:\\work\\prahari-Guard\\evidence\\locust_scoring_stats.csv"
+}

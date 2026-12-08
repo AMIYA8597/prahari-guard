@@ -1,0 +1,26 @@
+flowchart TB
+    subgraph LocalDev["Local / Self-Hosted Compose Profile"]
+        WebSvc["web container / Next.js (:3000 / :3010)"]
+        ApiSvc["backend container / FastAPI (:8000)"]
+        WorkerSvc["worker process (prahari worker / outbox)"]
+        RedisSvc["redis:7-alpine (127.0.0.1:6379)"]
+        SupaLocal["Local Supabase Postgres (:54322) OR External Free-Tier Supabase"]
+    end
+
+    subgraph CloudFree["Managed Free-Tier Reference Topology"]
+        VercelOrNode["Next.js Web BFF Host"]
+        RenderApi["Render / HF Spaces Docker API (FastAPI Single Worker)"]
+        Upstash["Upstash Redis (TLS)"]
+        SupaCloud["Supabase Free Postgres (Mumbai Region) + pg_cron/pg_net"]
+        GHA["GitHub Actions (ci.yml + ticker.yml backup cron)"]
+    end
+
+    WebSvc -->|"BFF Proxy"| ApiSvc
+    ApiSvc --> RedisSvc
+    ApiSvc --> SupaLocal
+    WorkerSvc --> SupaLocal
+
+    VercelOrNode -->|"HTTPS Proxy"| RenderApi
+    RenderApi --> Upstash
+    RenderApi --> SupaCloud
+    GHA -->|"/internal/jobs/tick (HMAC)"| RenderApi

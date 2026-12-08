@@ -1,0 +1,32 @@
+flowchart TB
+    Analyst["Bank Fraud Analyst / Investigator"]
+    SeniorAnalyst["Senior Investigator / Hold Approver"]
+    BankAdmin["Tenant Bank Admin"]
+    ConsortiumOp["Consortium Operator (Simulated)"]
+    SimSwitch["Synthetic Payment & Complaint Generator"]
+
+    subgraph PRAHARI["PRAHARI Research & Simulation Platform"]
+        WebUI["Next.js 15 Console + BFF Proxy"]
+        API["FastAPI Modular Monolith (Part 1 + Part 4)"]
+        AIRuntime["In-Process AI Engine: ONNX + RiskFusion + LangGraph"]
+        Worker["Background Worker & Transactional Outbox"]
+        DB[("Supabase Postgres 16 + RLS")]
+        Redis[("Redis Feature & Revocation Store")]
+    end
+
+    SimNotice["Simulated SMS / Email / Webhook Sink"]
+    SimExports["Draft Regulatory Exports (STR / NCRP Non-Binding JSON)"]
+
+    Analyst --> WebUI
+    SeniorAnalyst --> WebUI
+    BankAdmin --> WebUI
+    ConsortiumOp --> WebUI
+    SimSwitch -->|"Signed HMAC API / CLI Seed"| API
+
+    WebUI -->|"httpOnly Cookie -> Bearer JWT + X-Tenant-Id"| API
+    API --> AIRuntime
+    API --> DB
+    API --> Redis
+    Worker --> DB
+    Worker -->|"Sandboxed Jinja2 / HMAC Webhook"| SimNotice
+    API -->|"Redacted Dossiers [DRAFT — NON-BINDING]"| SimExports

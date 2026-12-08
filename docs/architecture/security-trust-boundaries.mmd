@@ -1,0 +1,22 @@
+flowchart TB
+    Internet["Untrusted Browser / Client Network"] -->|"HTTPS / TLS + Origin Check"| BFF["Trust Boundary 1: Next.js BFF (/api/auth/session, /api/proxy)"]
+    BFF -->|"No raw JWT in JS/localStorage; CSP + httpOnly Cookie"| FastAPIGate["Trust Boundary 2: FastAPI Security Gate"]
+
+    subgraph AuthChecks["FastAPI Auth, Abuse & Isolation Controls"]
+        Rate["GCRA Pre-Auth IP & Principal Rate Limit"]
+        JWT["JWKS/HS256 + JTI Token Revocation Check"]
+        HMAC["Machine API Key + HMAC-SHA256 Nonce Anti-Replay"]
+        RBAC["Permission + Tenant Membership + SoD Check"]
+    end
+
+    FastAPIGate --> AuthChecks
+    AuthChecks -->|"Cross-Tenant Resource => HTTP 404"| TenantTX["Trust Boundary 3: tenant_tx(tenant_id) + Postgres RLS"]
+
+    subgraph StorageDefense["Trust Boundary 4: Data, File & AI Safeguards"]
+        PII["AES-256-GCM PII Encryption + HMAC Blind Index"]
+        Audit["Append-Only Hash-Chained audit_log & *_events"]
+        EvScan["Magic-Byte Check + Size Limit + QUARANTINED Scan State"]
+        AISafe["Read-Only Agent + Prompt Injection Strip + JSON-Only Calibrators"]
+    end
+
+    TenantTX --> StorageDefense

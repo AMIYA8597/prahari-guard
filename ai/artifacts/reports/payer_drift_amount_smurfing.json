@@ -1,0 +1,159 @@
+{
+  "report_version": "mon-v1",
+  "model_name": "payer_app_risk",
+  "model_version": "payer-lgbm-v1",
+  "generated_at": "2026-12-05T18:09:30.282235Z",
+  "overall_status": "CRITICAL",
+  "data_drift": {
+    "drift_version": "drift-v1",
+    "model_kind": "PAYER_APP",
+    "evaluated_at": "2026-12-05T18:09:30.241225Z",
+    "reference_rows": 5485,
+    "current_rows": 5898,
+    "features": [
+      {
+        "feature": "amount_paise",
+        "psi": 0.00884,
+        "ks_stat": 0.029773,
+        "ks_pvalue": 0.01262,
+        "ref_mean": 389373.608387,
+        "cur_mean": 285186.779417,
+        "ref_missing_rate": 0.0,
+        "cur_missing_rate": 0.0,
+        "missingness_delta": 0.0,
+        "severity": "NORMAL"
+      },
+      {
+        "feature": "amount_z_score",
+        "psi": 0.007228,
+        "ks_stat": 0.018847,
+        "ks_pvalue": 0.278145,
+        "ref_mean": -0.010348,
+        "cur_mean": -0.057484,
+        "ref_missing_rate": 0.039198,
+        "cur_missing_rate": 0.025602,
+        "missingness_delta": -0.013596,
+        "severity": "NORMAL"
+      },
+      {
+        "feature": "out_count_1h",
+        "psi": 0.001782,
+        "ks_stat": 0.013454,
+        "ks_pvalue": 0.675311,
+        "ref_mean": 0.122881,
+        "cur_mean": 0.142252,
+        "ref_missing_rate": 0.0,
+        "cur_missing_rate": 0.0,
+        "missingness_delta": 0.0,
+        "severity": "NORMAL"
+      },
+      {
+        "feature": "out_count_24h",
+        "psi": 0.006186,
+        "ks_stat": 0.031633,
+        "ks_pvalue": 0.006581,
+        "ref_mean": 1.532543,
+        "cur_mean": 1.660732,
+        "ref_missing_rate": 0.0,
+        "cur_missing_rate": 0.0,
+        "missingness_delta": 0.0,
+        "severity": "WATCH"
+      },
+      {
+        "feature": "first_time_payee",
+        "psi": 0.0,
+        "ks_stat": 0.009334,
+        "ks_pvalue": 0.962779,
+        "ref_mean": 0.445397,
+        "cur_mean": 0.45473,
+        "ref_missing_rate": 0.0,
+        "cur_missing_rate": 0.0,
+        "missingness_delta": 0.0,
+        "severity": "NORMAL"
+      },
+      {
+        "feature": "payee_account_age_days",
+        "psi": 0.080509,
+        "ks_stat": 0.060784,
+        "ks_pvalue": 0.0,
+        "ref_mean": 927.713947,
+        "cur_mean": 911.317565,
+        "ref_missing_rate": 0.0,
+        "cur_missing_rate": 0.0,
+        "missingness_delta": 0.0,
+        "severity": "WATCH"
+      }
+    ],
+    "overall_severity": "WATCH",
+    "max_psi": 0.080509,
+    "drifted_features": [
+      "out_count_24h",
+      "payee_account_age_days"
+    ]
+  },
+  "prediction_drift": {
+    "model_kind": "PAYER_APP",
+    "reference_count": 5485,
+    "current_count": 5898,
+    "score_psi": 0.001273,
+    "mean_score_ref": 0.025711,
+    "mean_score_cur": 0.017337,
+    "mean_score_delta": -0.008374,
+    "alert_rate_ref": 0.022789,
+    "alert_rate_cur": 0.015599,
+    "band_distribution_ref": {
+      "LOW": 0.976664,
+      "MEDIUM": 0.000547,
+      "HIGH": 0.022789
+    },
+    "band_distribution_cur": {
+      "LOW": 0.984062,
+      "MEDIUM": 0.000339,
+      "HIGH": 0.015599
+    },
+    "band_shift_max": 0.007398,
+    "severity": "NORMAL"
+  },
+  "calibration_health": {
+    "status": "NORMAL",
+    "labeled_count": 5898,
+    "brier_score": 0.006288,
+    "ece": 0.003539,
+    "mean_pred_prob": 0.017337,
+    "empirical_positive_rate": 0.019837,
+    "calibration_gap": 0.0025,
+    "message": "Evaluated across 5898 matured labeled outcomes."
+  },
+  "concept_drift": {
+    "status": "CRITICAL",
+    "labeled_count": 5898,
+    "positive_count": 117,
+    "reference_pr_auc": 0.984991,
+    "current_pr_auc": 0.791537,
+    "pr_auc_drop": 0.193454,
+    "reference_recall_at_5pct": null,
+    "current_recall_at_5pct": 0.880342,
+    "message": "Concept drift check completed on 5898 matured outcomes (117 fraud)."
+  },
+  "latency_health": {
+    "sample_count": 6,
+    "p50_ms": 1.9,
+    "p95_ms": 2.875,
+    "p99_ms": 2.975,
+    "max_ms": 3.0,
+    "fallback_rate": 0.0,
+    "budget_p95_ms": 100.0,
+    "severity": "NORMAL"
+  },
+  "retraining_recommendation": {
+    "recommended": true,
+    "requires_human_approval": true,
+    "auto_retrain_triggered": false,
+    "reasons": [
+      "Concept drift CRITICAL (PR-AUC drop=0.1935)"
+    ],
+    "suggested_actions": [
+      "Prepare candidate retrain run for validation, calibration, and Model Governance sign-off."
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+flowchart LR
+    Browser["Browser SPA (React 19 / Next.js Client)"]
+
+    subgraph WebContainer["Frontend & BFF Container (web/)"]
+        Middleware["Next.js Middleware (Session Cookie Check)"]
+        SessionRoute["/api/auth/session (Sets httpOnly JWT + Tenant Cookies)"]
+        ProxyRoute["/api/proxy/[...path] (Injects Bearer Token & X-Tenant-Id)"]
+        AIArtifacts["/api/ai-artifacts (Reads JSON Evaluation Reports)"]
+    end
+
+    subgraph ApiContainer["Backend Container (backend/ + ai/)"]
+        FastAPI["FastAPI App (Uvicorn Single/Multi Worker)"]
+        Workers["Async Worker Queue & Outbox Relay"]
+        ONNX["ONNX Runtime + JSON Calibrators (ai/inference/)"]
+        Agent["LangGraph GroundedInvestigatorAgent (ai/investigator/)"]
+    end
+
+    Postgres[("Supabase Postgres (49 Tables, RLS, Append-Only Triggers)")]
+    Redis[("Redis 7 (Features, GCRA Rate Limit, Token Revocation)")]
+    FileStore[("Quarantined Evidence File Storage")]
+
+    Browser --> Middleware
+    Browser --> SessionRoute
+    Browser --> ProxyRoute
+    Browser --> AIArtifacts
+    ProxyRoute -->|"HTTP/HTTPS JSON"| FastAPI
+    FastAPI --> ONNX
+    FastAPI --> Agent
+    FastAPI -->|"asyncpg + tenant_tx"| Postgres
+    FastAPI --> Redis
+    FastAPI --> FileStore
+    Workers -->|"FOR UPDATE SKIP LOCKED"| Postgres
