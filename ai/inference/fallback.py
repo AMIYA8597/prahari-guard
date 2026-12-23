@@ -3,15 +3,27 @@
 from __future__ import annotations
 
 from datetime import datetime
+from functools import lru_cache
+from time import perf_counter
 
-from ai.reproducibility import REPO_ROOT, get_ai_logger
+from ai.reproducibility import get_ai_logger
 from ai.schemas.explanation_schema import ReasonContributionItem
 from ai.schemas.prediction_schema import PayerExplanationBlock, PayerRiskAssessment
 from prahari.adapters.models.yaml_loader import load_baseline_payer_model
 from prahari.domain.features.schema import FeatureSchemaFs1
-from prahari.domain.scoring import SessionSignals, risk_band
+from prahari.domain.scoring import BaselinePayerModel, SessionSignals, risk_band
 
 _LOG = get_ai_logger("prahari.ai.fallback")
+
+
+@lru_cache(maxsize=1)
+def _baseline_payer_model() -> BaselinePayerModel:
+    """Load the baseline once, through the backend config resolver (honours PRAHARI_CONFIG_DIR).
+
+    Re-reading YAML from a repo-relative path on every fallback call was slow on the hot
+    path and broke outside a repo checkout (P2 item 21).
+    """
+    return load_baseline_payer_model()
 
 
 def evaluate_payer_fallback(
@@ -26,8 +38,8 @@ def evaluate_payer_fallback(
 ) -> PayerRiskAssessment:
     """Fall back explicitly to Part 1 BaselinePayerModel with status='FALLBACK_USED'."""
     _LOG.warning("payer_model_fallback_triggered", reason=failure_reason)
-    cfg_path = REPO_ROOT / "backend" / "config" / "models" / "baseline_payer_v1.yaml"
-    baseline = load_baseline_payer_model(str(cfg_path))
+    t0 = perf_counter()
+    baseline = _baseline_payer_model()
     res = baseline.score(
         features=fs1,
         amount_paise=amount_paise,
@@ -58,6 +70,6 @@ def evaluate_payer_fallback(
         status="FALLBACK_USED",
         explanation=PayerExplanationBlock(top_reasons=reasons, explanation_version="baseline-fallback-v1"),
         prediction_timestamp=prediction_timestamp,
-        inference_duration_ms=0.1,
+        inference_duration_ms=round((perf_counter() - t0) * 1000.0, 3),  # measured, never a constant
         requires_policy_evaluation=True,
     )

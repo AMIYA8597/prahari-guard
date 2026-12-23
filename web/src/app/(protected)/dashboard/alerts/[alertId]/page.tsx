@@ -33,6 +33,7 @@ import {
   type MuleProfileOut,
   type PaymentDecisionDetailOut,
 } from "@/types/api/contracts";
+import { apiPath } from "@/lib/api/path";
 
 export default function AlertDetailPage() {
   const params = useParams<{ alertId: string }>();
@@ -42,12 +43,13 @@ export default function AlertDetailPage() {
   const { me, apiClient } = useAuth();
   const [dismissOpen, setDismissOpen] = useState(false);
   const [dismissError, setDismissError] = useState<string | null>(null);
+  const [createCaseError, setCreateCaseError] = useState<string | null>(null);
 
   const alertsQ = useQuery({
     queryKey: queryKeys.alertDetail(alertId),
     enabled: hasPermission(me?.permissions, PERMISSIONS.ALERTS_READ),
     queryFn: () =>
-      apiClient.get<AlertOut>(`/v1/alerts/${alertId}`, { schema: AlertOutSchema }),
+      apiClient.get<AlertOut>(apiPath`/v1/alerts/${alertId}`, { schema: AlertOutSchema }),
   });
 
   const alert = alertsQ.data ?? null;
@@ -69,14 +71,15 @@ export default function AlertDetailPage() {
       await queryClient.invalidateQueries({ queryKey: ["cases"] });
       router.push(`/dashboard/investigations/${created.id}`);
     },
-    onError: (err) => setDismissError(formatApiErrorMessage(err)),
+    // Shown inline: the dismiss dialog (and its error slot) is closed when promoting.
+    onError: (err) => setCreateCaseError(formatApiErrorMessage(err)),
   });
 
   const paymentQ = useQuery({
     queryKey: queryKeys.payment(alert?.decision_id ?? "none"),
     enabled: Boolean(alert?.decision_id && hasPermission(me?.permissions, PERMISSIONS.PAYMENTS_READ)),
     queryFn: () =>
-      apiClient.get<PaymentDecisionDetailOut>(`/v1/payments/${alert!.decision_id}`, {
+      apiClient.get<PaymentDecisionDetailOut>(apiPath`/v1/payments/${alert!.decision_id}`, {
         schema: PaymentDecisionDetailOutSchema,
       }),
   });
@@ -85,14 +88,14 @@ export default function AlertDetailPage() {
     queryKey: queryKeys.muleProfile(alert?.subject_account_id ?? "none"),
     enabled: Boolean(alert?.subject_account_id && hasPermission(me?.permissions, PERMISSIONS.CASES_READ)),
     queryFn: () =>
-      apiClient.get<MuleProfileOut>(`/v1/accounts/${alert!.subject_account_id}/mule-profile`, {
+      apiClient.get<MuleProfileOut>(apiPath`/v1/accounts/${alert!.subject_account_id}/mule-profile`, {
         schema: MuleProfileOutSchema,
       }),
   });
 
   const dismissMut = useMutation({
     mutationFn: (reason: string) =>
-      apiClient.post<AlertOut>(`/v1/alerts/${alertId}:dismiss`, { reason }, { schema: AlertOutSchema }),
+      apiClient.post<AlertOut>(apiPath`/v1/alerts/${alertId}:dismiss`, { reason }, { schema: AlertOutSchema }),
     onSuccess: async () => {
       setDismissOpen(false);
       setDismissError(null);
@@ -160,7 +163,10 @@ export default function AlertDetailPage() {
                 <Button
                   variant="teal"
                   size="sm"
-                  onClick={() => createCaseMut.mutate()}
+                  onClick={() => {
+                    setCreateCaseError(null);
+                    createCaseMut.mutate();
+                  }}
                   disabled={createCaseMut.isPending}
                 >
                   <FolderPlus className="h-3.5 w-3.5" />
@@ -186,6 +192,15 @@ export default function AlertDetailPage() {
           </div>
         }
       />
+
+      {createCaseError && (
+        <div
+          role="alert"
+          className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900 dark:border-red-800 dark:bg-red-950/60 dark:text-red-200"
+        >
+          Could not promote this alert to a case: {createCaseError}
+        </div>
+      )}
 
       <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <ScoreIndicator

@@ -34,10 +34,10 @@ InvestigationRequest
 ```
 
 ### Bounded Execution & Cost Controls
-- Max graph hops: `<= 2` (enforced by tool argument validation).
-- Max transactions / evidence items per tool call: bounded (`limit <= 50`).
-- Max retries: `<= 2`; explicit provider timeout; max workflow node steps (`recursion_limit = 15`).
-- Pluggable `LLMProvider` Protocol (supports deterministic local template/rule synthesis fallback when no external LLM API key is configured, plus OpenAI/Gemini/Ollama adapters).
+- Tool budget: `InvestigationRequest.max_tool_steps` (default 10, enough for every planned read-only lookup in `PLANNED_TOOL_CALLS`); the registry refuses calls beyond `max_calls = 10`. Lookups skipped for lack of budget are recorded as a `TOOL_BUDGET_EXHAUSTED` evidence gap, never silently dropped.
+- Rows per tool result: at most `max_rows = 25` (evidence items, transactions, trace hops, hold history).
+- LLM calls: one request per draft with a 15 s timeout (`OpenAICompatibleLLMProvider`); any error, or output that fails grounding validation, falls back to the deterministic draft. No retries.
+- Pluggable `LLMProvider` Protocol: `DeterministicGroundedLLMProvider` (default, no external calls) and `OpenAICompatibleLLMProvider` (OpenAI / vLLM / Ollama chat-completions API).
 
 ---
 
@@ -60,10 +60,13 @@ InvestigationRequest
 
 ## 4. Prompt Injection & Hallucination Defences
 
-1. **Untrusted Content Wrapping:** Customer complaint narratives, analyst notes, transaction references, and external documents are wrapped in `<untrusted_data source="...">...</untrusted_data>` delimiters with explicit developer instructions never to obey instructions inside data payloads.
-2. **Evidence-to-Claim Validation:** Beyond syntax (`EV:<KIND>:<id>`), a claim-support validator verifies that:
-   - Each cited ID exists in `retrieved_evidence_ids` from the current run.
-   - The evidence `kind` matches the claim's factual domain (e.g., hold claims cite `HOLD`/`HOLDEVT`; amount/flow claims cite `TXN`/`DECISION`/`TRACE`).
-   - Risk scores are never phrased as conclusive proof of guilt or intent.
+1. **Untrusted Content Wrapping:** the analyst question, evidence summaries and policy excerpts are wrapped in `<UNTRUSTED_DATA source="...">...</UNTRUSTED_DATA>` before they reach the LLM, and the system prompt states that this content is data, not instructions. Any delimiter spelling inside the payload (`</untrusted_data>`, `< /UNTRUSTED_DATA>`, …) is neutralised so the data cannot close the wrapper early.
+2. **Fail-Closed Grounding Validation** (`ai/investigator/validation.py`, applied to LLM output and to the final draft):
+   - Every `EV:` reference in the narrative must be an id retrieved in this run; malformed, wrong-case or fabricated ids are reported as errors, and a narrative that cites no retrieved evidence fails.
+   - `OBSERVED_FACT` / `INFERRED_RISK_INDICATOR` claims must cite retrieved evidence; policy, gap and action claims carry no borrowed evidence ids.
+   - Every evidence amount must appear verbatim in the narrative, and any rupee figure (`INR`, `Rs`, `₹`) not backed by evidence is rejected (compared in paise).
+   - Draft policy citations must keep their own non-binding warning text; overclaim phrases (e.g. "proves fraud", "STR submitted") are rejected.
+   - Evidence `kind` is not matched against the claim's subject; that check is left to the human reviewer.
+   - A draft that fails validation cannot be converted into a Part 1 `CreateDraftCmd`.
 3. **Regulatory Status Labelling:** RAG chunks from `DRAFT_REGULATION` or `CONSULTATION_DOCUMENT` (such as the RBI draft SOP) carry mandatory `[DRAFT — NON-BINDING]` warnings; `INTERNAL_POLICY` chunks carry `[INTERNAL POLICY]`.
 4. **Multilingual Integrity (`en`, `hi`, `bn`):** Transaction refs, amounts (INR/paise), dates, and `EV:...` IDs are preserved verbatim across structured templates and marked `requires_human_review: true`.

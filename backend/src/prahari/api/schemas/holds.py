@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from prahari.api.schemas.bounded import DocumentRef, ReasonCode, TxnRef
 from prahari.domain.enums import (
     ActorType,
     ExplanationChannel,
@@ -29,10 +30,10 @@ class ProposeHoldRequest(BaseModel):
 
     account_id: UUID
     scope: HoldScope
-    amount_paise: int | None = Field(default=None, ge=1)
+    amount_paise: int | None = Field(default=None, ge=1, le=1_000_000_000_000)
     basis: HoldBasis
-    linked_txn_refs: list[str] = Field(default_factory=list, max_length=100)
-    reason_codes: list[str] = Field(min_length=1, max_length=32)
+    linked_txn_refs: list[TxnRef] = Field(default_factory=list, max_length=100)
+    reason_codes: list[ReasonCode] = Field(min_length=1, max_length=32)
     justification: str | None = Field(default=None, max_length=4000)
     case_id: UUID | None = None
 
@@ -61,7 +62,7 @@ class RecordExplanationRequest(BaseModel):
 
     channel: ExplanationChannel
     text: str = Field(min_length=3, max_length=8000)
-    document_refs: list[str] = Field(default_factory=list, max_length=50)
+    document_refs: list[DocumentRef] = Field(default_factory=list, max_length=50)
 
 
 class DecideHoldRequest(BaseModel):

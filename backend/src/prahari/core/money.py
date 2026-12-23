@@ -89,3 +89,8 @@ def largest_remainder_allocate(total: int, weights: Sequence[int]) -> list[int]:
     for idx in order[:shortfall]:
         result[idx] += 1
     return result
+
+
+# Bound for balances that may legitimately be negative (overdraft): +/- 10^15 paise
+# (Rs 10 lakh crore) is beyond any real account and keeps values inside bigint (R14).
+BALANCE_PAISE_BOUND = 10**15

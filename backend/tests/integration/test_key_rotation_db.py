@@ -11,8 +11,8 @@ from sqlalchemy import and_, insert, select
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from prahari.adapters.db import tables
+from prahari.adapters.db.key_rotation import rotate_pii_keys
 from prahari.adapters.db.uow import platform_tx, tenant_tx
-from prahari.application.key_rotation import rotate_pii_keys
 from prahari.core.clock import FrozenClock
 from prahari.core.crypto import AesGcmKeyring
 
@@ -59,7 +59,7 @@ async def test_live_postgres_pii_key_rotation_idempotent_and_audited() -> None:
                     external_ref="CUST-ROT-1",
                     customer_type="INDIVIDUAL",
                     full_name_enc=ring_v1.encrypt("Meera Deshmukh", aad=aad),
-                    mobile_enc=ring_v1.encrypt("+919820011223", aad=aad),
+                    mobile_enc=ring_v1.encrypt("+919876500002", aad=aad),
                     mobile_bidx=b"\x0a" * 32,
                     email_enc=ring_v1.encrypt("meera@example.test", aad=aad),
                     is_person_with_disability=False,
@@ -121,7 +121,7 @@ async def test_live_postgres_pii_key_rotation_idempotent_and_audited() -> None:
             ).one()
             assert ring_k2_only.inspect_kid(cust_row.full_name_enc) == "k2"
             assert ring_k2_only.decrypt_text(cust_row.full_name_enc, aad=aad) == "Meera Deshmukh"
-            assert ring_k2_only.decrypt_text(cust_row.mobile_enc, aad=aad) == "+919820011223"
+            assert ring_k2_only.decrypt_text(cust_row.mobile_enc, aad=aad) == "+919876500002"
             assert ring_k2_only.decrypt_text(cust_row.email_enc, aad=aad) == "meera@example.test"
 
             acct_row = (

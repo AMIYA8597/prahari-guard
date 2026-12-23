@@ -5,7 +5,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { supabaseAuth } from "@/lib/auth/supabase-actions";
+import { isSupabaseConfigured } from "@/lib/supabase/client";
 
 function InvitationInner() {
   const searchParams = useSearchParams();
@@ -23,8 +24,7 @@ function InvitationInner() {
   );
 
   useEffect(() => {
-    const supabase = createSupabaseBrowserClient();
-    if (!supabase || !tokenHash || type !== "invite") {
+    if (!isSupabaseConfigured() || !tokenHash || type !== "invite") {
       queueMicrotask(() => {
         setStatus("error");
         setDetail(
@@ -33,17 +33,16 @@ function InvitationInner() {
       });
       return;
     }
-    void supabase.auth
-      .verifyOtp({ token_hash: tokenHash, type: "invite" })
-      .then(({ error }) => {
-        if (error) {
-          setStatus("error");
-          setDetail(error.message);
-        } else {
-          setStatus("ready");
-          setDetail("Invitation verified. Update your password in Settings or proceed to Dashboard.");
-        }
-      });
+    void supabaseAuth({ action: "invite_verify", token_hash: tokenHash }).then(
+      () => {
+        setStatus("ready");
+        setDetail("Invitation verified. Update your password in Settings or proceed to Dashboard.");
+      },
+      (err: unknown) => {
+        setStatus("error");
+        setDetail(err instanceof Error ? err.message : "Invitation verification failed");
+      },
+    );
   }, [tokenHash, type]);
 
   return (

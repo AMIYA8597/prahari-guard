@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -33,8 +34,13 @@ def ingest_scamworld_parquet(
     version: str = "scamworld-v1",
     generator_version: str = "scamworld-v1.0.0",
     manifest_dir: str | Path | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> tuple[pd.DataFrame, DatasetManifest, DatasetValidationReport]:
-    """Validate a ScamWorld transaction Parquet file and emit a formal DatasetManifest."""
+    """Validate a ScamWorld transaction Parquet file and emit a formal DatasetManifest.
+
+    ``extra`` (e.g. the generator config) is merged into ``manifest.extra`` *before* the manifest
+    is written, so the file on disk is complete.
+    """
     path = Path(txn_parquet_path)
     if not path.exists():
         msg = f"ScamWorld transaction Parquet not found: {path}"
@@ -71,7 +77,8 @@ def ingest_scamworld_parquet(
         extra={
             "observed_label_distribution": {
                 str(k): int(v) for k, v in df["observed_label"].astype(str).value_counts().to_dict().items()
-            }
+            },
+            **(extra or {}),
         },
     )
     m_base = Path(manifest_dir) if manifest_dir else AI_ROOT / "data" / "manifests"

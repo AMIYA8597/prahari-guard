@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 import numpy as np
 import onnxruntime as ort
@@ -14,20 +14,37 @@ from ai.features.versioning import PAYER_FEATURE_SCHEMA_VERSION, PAYER_MODEL_NUM
 from ai.inference.validation import validate_schema_compatibility
 from ai.models.mule.model import MuleXGBoostModel
 from ai.models.payer.model import PayerLightGBMModel
-from ai.reproducibility import AI_ROOT, sha256_file
+from ai.reproducibility import AI_ROOT, sha256_bytes
 from ai.schemas.model_schema import ModelManifest
 
 
+def _pure_path(path_str: str) -> PurePath:
+    # Manifests written on Windows hold backslash paths; parse them as Windows paths on every
+    # OS (on POSIX, PurePosixPath would treat the whole string as one file name).
+    if "\\" in path_str or (len(path_str) > 1 and path_str[1] == ":"):
+        return PureWindowsPath(path_str)
+    return PurePosixPath(path_str)
+
+
 def _resolve_portable_artifact(path_str: str, default_subdir: str) -> Path:
-    """Resolve stored artifact path directly or via portable AI_ROOT fallback."""
-    p = Path(path_str)
-    if p.exists():
-        return p
-    ai_root_resolved = AI_ROOT.resolve()
-    rel_candidate = (ai_root_resolved / "artifacts" / default_subdir / p.name).resolve()
-    if rel_candidate.is_relative_to(ai_root_resolved) and rel_candidate.exists():
-        return rel_candidate
-    return p
+    """Resolve a stored artifact path portably.
+
+    Order: a path relative to ``AI_ROOT`` (what manifests store now); an existing absolute
+    path; otherwise ``AI_ROOT/artifacts/<default_subdir>/<file name>`` (legacy absolute paths
+    from another machine). Relative paths may not escape ``AI_ROOT``. The caller verifies the
+    sha256 of whatever is returned, so a wrong file can never be loaded silently.
+    """
+    root = AI_ROOT.resolve()
+    pure = _pure_path(path_str)
+    if not pure.is_absolute() and not pure.drive:
+        candidate = root.joinpath(*pure.parts).resolve()
+        if candidate.is_relative_to(root) and candidate.exists():
+            return candidate
+    else:
+        direct = Path(path_str)
+        if direct.exists():
+            return direct
+    return (root / "artifacts" / default_subdir / pure.name).resolve()
 
 
 @dataclass(slots=True)
@@ -99,13 +116,21 @@ def load_payer_artifact(
         if not op.exists():
             msg = f"ONNX artifact missing: {op}"
             raise FileNotFoundError(msg)
-        if manifest.onnx_artifact_sha256 and sha256_file(op) != manifest.onnx_artifact_sha256:
+        # The ONNX graph is what actually scores live payments, so its checksum is mandatory and
+        # the session is built from the exact bytes that were hashed.
+        if not manifest.onnx_artifact_sha256:
+            msg = f"ONNX artifact {op} has no onnx_artifact_sha256 in its manifest"
+            raise ValueError(msg)
+        onnx_bytes = op.read_bytes()
+        if sha256_bytes(onnx_bytes) != manifest.onnx_artifact_sha256:
             msg = f"ONNX artifact checksum mismatch for {op}"
             raise ValueError(msg)
         sess_opts = ort.SessionOptions()
         sess_opts.intra_op_num_threads = 1
         sess_opts.inter_op_num_threads = 1
-        onnx_sess = ort.InferenceSession(str(op), sess_options=sess_opts, providers=["CPUExecutionProvider"])
+        onnx_sess = ort.InferenceSession(
+            onnx_bytes, sess_options=sess_opts, providers=["CPUExecutionProvider"]
+        )
         onnx_inp = onnx_sess.get_inputs()[0].name
 
     explainer = PayerShapExplainer(native_model.booster, PAYER_MODEL_NUMERIC_FEATURES)

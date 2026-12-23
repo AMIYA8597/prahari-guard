@@ -439,6 +439,16 @@ def _check_sod_and_ownership(actor: Principal, action: str, resource: AuthzResou
     return _check_creator_sod(actor, action, resource)
 
 
+def _check_action_permission(actor: Principal, action: str, ctx: AuthzContext) -> AuthzDecision | None:
+    req_perm = _ACTION_REQUIRED_PERMISSION.get(action)
+    if req_perm is None:
+        # Fail closed: an action nobody mapped to a permission is a wiring bug, not an allow.
+        return AuthzDecision(False, 403, f"Unknown action: {action}")
+    if not actor.has_permission(req_perm, env=ctx.env):
+        return AuthzDecision(False, 403, f"Missing required permission: {req_perm.value}")
+    return None
+
+
 def evaluate_authorization(
     *,
     actor: Principal,
@@ -448,9 +458,9 @@ def evaluate_authorization(
 ) -> AuthzDecision:
     """Pure RBAC/ABAC/SoD authorization evaluation across tenant, state, and MFA checks."""
     ctx = context or AuthzContext()
-    req_perm = _ACTION_REQUIRED_PERMISSION.get(action)
-    if req_perm is not None and not actor.has_permission(req_perm, env=ctx.env):
-        return AuthzDecision(False, 403, f"Missing required permission: {req_perm.value}")
+    denied_perm = _check_action_permission(actor, action, ctx)
+    if denied_perm is not None:
+        return denied_perm
 
     if (
         actor.kind == "USER"

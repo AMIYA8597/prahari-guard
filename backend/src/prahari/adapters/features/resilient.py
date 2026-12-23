@@ -24,6 +24,7 @@ from prahari.ports.feature_store import (
     FeatureReadQuery,
     FeatureReadResult,
     FeatureStore,
+    MuleFeatureSource,
     PaymentAttemptEvent,
     PaymentExecutedEvent,
     ReferenceSignalReader,
@@ -170,8 +171,14 @@ class ResilientFeatureStore:
         account_id: UUID,
         now: datetime,
     ) -> MuleFeatureVector:
-        """Prefer authoritative fallback (Postgres) for 72h FIFO dwell, else primary."""
-        target = self._fallback if self._fallback is not None else self._primary
+        """Use the authoritative store (Postgres) for 72h FIFO dwell, never Redis counters alone."""
+        # Mule features need the 72h ledger (dwell, pass-through, account age). Redis only holds
+        # counters, so use the system of record (fallback, else the reference reader) if wired.
+        target: MuleFeatureSource = self._primary
+        if self._fallback is not None:
+            target = self._fallback
+        elif isinstance(self._reference, MuleFeatureSource):
+            target = self._reference
         return await target.compute_mule_features(
             tenant_id=tenant_id,
             account_id=account_id,

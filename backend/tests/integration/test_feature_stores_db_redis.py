@@ -32,15 +32,19 @@ def _resolve_redis_url() -> str | None:
 @pytest.mark.redis
 async def test_t_feat_03_differential_memory_postgres_redis() -> None:
     """T-FEAT-03: Memory, Redis Lua, and Postgres produce identical 1h/24h/7d features on random streams."""
-    db_url = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
+    db_url = os.environ.get("TEST_DATABASE_URL")
+    api_url = os.environ.get("DATABASE_URL") or ""
     redis_url = _resolve_redis_url()
-    if not db_url or not redis_url:
-        pytest.skip("TEST_DATABASE_URL and REDIS_URL required for differential integration test")
+    if not db_url or "prahari_api" not in api_url:
+        pytest.skip("TEST_DATABASE_URL and DATABASE_URL (prahari_api) required for differential test")
+    if not redis_url:  # PRAHARI_REQUIRE_LIVE_REDIS already fails inside _resolve_redis_url
+        pytest.skip("REDIS_URL or TEST_REDIS_URL required for differential test")
 
-    engine = create_async_engine(db_url)
+    engine = create_async_engine(db_url)  # superuser: seeds rows only
+    api_engine = create_async_engine(api_url)  # the store runs as the role live scoring uses
     redis = Redis.from_url(redis_url)
     mem = InMemoryFeatureStore()
-    pg = PostgresFeatureStore(engine)
+    pg = PostgresFeatureStore(api_engine)
     rds = RedisFeatureStore(redis)
 
     tenant_id = uuid4()
@@ -167,6 +171,7 @@ async def test_t_feat_03_differential_memory_postgres_redis() -> None:
     finally:
         await redis.aclose()
         await engine.dispose()
+        await api_engine.dispose()
 
 
 @pytest.mark.redis

@@ -1,24 +1,21 @@
 "use client";
 
-import { Building2, LogOut, Menu, Moon, Search, Settings, Sun, User } from "lucide-react";
+import { LogOut, Menu, Moon, Search, Settings, Sun, User } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth/auth-context";
 import { NotificationBell } from "./NotificationBell";
 import { GlobalSearchModal } from "./GlobalSearchModal";
+import { TenantSwitcher } from "./TenantSwitcher";
 
 export function AppHeader({ onOpenMobileMenu }: { onOpenMobileMenu: () => void }) {
   const pathname = usePathname();
-  const { me, tenantCode, switchTenant, signOut } = useAuth();
+  const { me, signOut } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
   const [dark, setDark] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [switchOpen, setSwitchOpen] = useState(false);
-  const [nextTenant, setNextTenant] = useState("");
-  const [switchErr, setSwitchErr] = useState<string | null>(null);
 
   const toggleTheme = () => {
     const next = !dark;
@@ -27,18 +24,6 @@ export function AppHeader({ onOpenMobileMenu }: { onOpenMobileMenu: () => void }
   };
 
   const segments = (pathname ?? "/dashboard").split("/").filter(Boolean);
-
-  const handleSwitchTenant = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSwitchErr(null);
-    try {
-      await switchTenant(nextTenant);
-      setSwitchOpen(false);
-      setNextTenant("");
-    } catch (err) {
-      setSwitchErr(err instanceof Error ? err.message : "Switch failed");
-    }
-  };
 
   return (
     <>
@@ -90,45 +75,7 @@ export function AppHeader({ onOpenMobileMenu }: { onOpenMobileMenu: () => void }
             </kbd>
           </Button>
 
-          <div className="relative">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setSwitchOpen((v) => !v)}
-              title="Switch institution context"
-              className="gap-1.5 text-xs font-mono"
-            >
-              <Building2 className="h-3.5 w-3.5 text-[var(--brand-teal)]" aria-hidden="true" />
-              <span className="sr-only">Switch institution </span>
-              <span>{tenantCode ?? me?.tenant_code ?? "—"}</span>
-            </Button>
-            {switchOpen && (
-              <div className="absolute right-0 z-50 mt-2 w-64 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 shadow-xl">
-                <p className="text-xs font-semibold">Active Institution</p>
-                <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-                  Current: <span className="font-mono">{me?.tenant_code}</span> ({me?.tenant_kind})
-                </p>
-                <form onSubmit={handleSwitchTenant} className="mt-2.5 space-y-2">
-                  <Input
-                    value={nextTenant}
-                    onChange={(e) => setNextTenant(e.target.value)}
-                    placeholder="Enter tenant code (e.g. PRBB)"
-                    aria-label="Institution tenant code"
-                    className="h-8 text-xs font-mono uppercase"
-                  />
-                  {switchErr && <p className="text-[11px] text-red-700">{switchErr}</p>}
-                  <div className="flex justify-end gap-1.5">
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setSwitchOpen(false)}>
-                      Close
-                    </Button>
-                    <Button type="submit" size="sm">
-                      Switch
-                    </Button>
-                  </div>
-                </form>
-              </div>
-            )}
-          </div>
+          <TenantSwitcher />
 
           <NotificationBell />
 

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from typing import Annotated, Any
 from uuid import UUID
 
-import orjson
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from prahari.api.idempotency import run_idempotent
@@ -122,7 +122,7 @@ async def score_payment(
     if replayed:
         headers["Idempotent-Replayed"] = "true"
     return Response(
-        content=orjson.dumps(body_dict),
+        content=json.dumps(body_dict, separators=(",", ":"), ensure_ascii=False, allow_nan=False),
         status_code=200,
         media_type="application/json",
         headers=headers,
@@ -145,6 +145,8 @@ async def record_payment_outcome(
             actor=actor,
             decision_id=decision_id,
             outcome=payload.outcome,
+            occurred_at=payload.occurred_at,
+            rrn=payload.rrn,
         )
         return _to_detail_dto(updated).model_dump(mode="json")
 

@@ -138,6 +138,9 @@ async def test_outbox_relay_retry_backoff_dead_letter_and_lease_reclaim() -> Non
             "payment.released.notify": _ok_handler,
             "webhook.deliver": _flaky_handler,
         },
+        # Explicit fan-out: this test is about retry bookkeeping across two subscribers,
+        # not about which kinds the production map subscribes.
+        subscribers={"payment.released": ("payment.released.notify", "webhook.deliver")},
     )
 
     # 1st tick: relays 1 outbox event -> 2 jobs, processes both (1 succeeded, 1 retried)
@@ -177,7 +180,7 @@ async def test_outbox_relay_retry_backoff_dead_letter_and_lease_reclaim() -> Non
         EnqueueJobCmd(
             id=stuck_id,
             tenant_id=tid,
-            kind="payment.decided.audit",
+            kind="consortium.aggregate",
             payload={},
             run_at=now,
             created_at=now,
@@ -296,7 +299,7 @@ async def test_postgres_job_queue_repo_with_stub_engine() -> None:
     job_row = SimpleNamespace(
         id=jid,
         tenant_id=tid,
-        kind="payment.decided.audit",
+        kind="consortium.aggregate",
         payload={"decision_id": str(dec_id)},
         status="RUNNING",
         priority=5,
@@ -362,6 +365,17 @@ async def test_postgres_job_queue_repo_with_stub_engine() -> None:
         async def execute(self, _stmt: Any, _params: Any = None) -> _FakeRes:
             return self._q.pop(0)
 
+        def begin_nested(self) -> _StubSavepoint:
+            # The payment sweeper wraps each row in a savepoint; the stub has no rollback to model.
+            return _StubSavepoint()
+
+    class _StubSavepoint:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *_a: Any) -> None:
+            return None
+
     class _StubCtx:
         def __init__(self, conn: _StubConn) -> None:
             self._conn = conn
@@ -380,14 +394,14 @@ async def test_postgres_job_queue_repo_with_stub_engine() -> None:
     pg_repo = PostgresJobQueueRepository(stub)
     assert await pg_repo.enqueue_job(
         EnqueueJobCmd(
-            id=jid, tenant_id=tid, kind="payment.decided.audit", payload={}, run_at=now, created_at=now
+            id=jid, tenant_id=tid, kind="consortium.aggregate", payload={}, run_at=now, created_at=now
         )
     )
     assert len(await pg_repo.claim_jobs(worker_id="w1", limit=5, now=now)) == 1
     assert await pg_repo.reclaim_expired_leases(now=now) == 1
-    await pg_repo.mark_job_succeeded(job_id=jid, now=now)
+    assert await pg_repo.mark_job_succeeded(job_id=jid, worker_id="w1", now=now) is True
     assert (
-        await pg_repo.mark_job_failed(job_id=jid, next_run_at=now, terminal_dead=False, error="err", now=now)
+        await pg_repo.mark_job_failed(job_id=jid, worker_id="w1", next_run_at=now, error="err", now=now)
         is JobStatus.QUEUED
     )
     assert (
@@ -410,7 +424,7 @@ async def test_inprocess_worker_lifespan_starts_processes_and_shuts_down() -> No
         EnqueueJobCmd(
             id=jid,
             tenant_id=uuid4(),
-            kind="payment.decided.audit",
+            kind="consortium.aggregate",
             payload={"ok": True},
             run_at=now,
             created_at=now,

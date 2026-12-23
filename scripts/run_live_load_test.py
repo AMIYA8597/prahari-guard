@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from time import perf_counter
 from uuid import UUID, uuid4
@@ -25,6 +25,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "backend" / "src"))
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
+from tests.factories.auth_fakes import FakeAuthRepository, FakeIdempotencyStore, FakeNonceStore  # noqa: E402
+from tests.factories.cases_fakes import InMemoryCasesRepository  # noqa: E402
+from tests.factories.dashboard_fakes import InMemoryDashboardRepository  # noqa: E402
+from tests.factories.holds_fakes import InMemoryHoldsRepository  # noqa: E402
+from tests.factories.investigator_fakes import InMemoryInvestigatorRepository  # noqa: E402
+from tests.factories.payments_fakes import InMemoryPaymentsRepository  # noqa: E402
+from tests.factories.trace_fakes import InMemoryTraceRepository  # noqa: E402
+
 from prahari.adapters.auth.rate_limit import InMemoryGcraRateLimiter  # noqa: E402
 from prahari.adapters.auth.token_revocation import InMemoryTokenRevocationStore  # noqa: E402
 from prahari.adapters.features.memory import InMemoryFeatureStore  # noqa: E402
@@ -37,12 +45,6 @@ from prahari.domain.enums import ApiClientStatus, IdentifierType, Role, TenantKi
 from prahari.main import create_app  # noqa: E402
 from prahari.ports.auth import ApiClientAuthRecord, ApiClientSummary, UpsertMembershipCmd  # noqa: E402
 from prahari.settings import Settings  # noqa: E402
-from tests.factories.auth_fakes import FakeAuthRepository, FakeIdempotencyStore, FakeNonceStore  # noqa: E402
-from tests.factories.cases_fakes import InMemoryCasesRepository  # noqa: E402
-from tests.factories.holds_fakes import InMemoryHoldsRepository  # noqa: E402
-from tests.factories.investigator_fakes import InMemoryInvestigatorRepository  # noqa: E402
-from tests.factories.payments_fakes import InMemoryPaymentsRepository  # noqa: E402
-from tests.factories.trace_fakes import InMemoryTraceRepository  # noqa: E402
 
 
 def _b64(fill: int) -> str:
@@ -104,6 +106,7 @@ def main() -> int:
                 display_name="Load Admin",
                 active=True,
                 created_at=now,
+                changed_by=str(admin_uid),
             )
         )
         issued = await issue_api_client(
@@ -159,6 +162,12 @@ def main() -> int:
         app.state.holds_repo = InMemoryHoldsRepository(cursor_signing_key=settings.cursor_signing_key_bytes)
         app.state.investigator_repo = InMemoryInvestigatorRepository()
         app.state.trace_repo = InMemoryTraceRepository()
+        app.state.dashboard_repo = InMemoryDashboardRepository(
+            cases_repo=app.state.cases_repo,
+            holds_repo=app.state.holds_repo,
+            payments_repo=pay_repo,
+            trace_repo=app.state.trace_repo,
+        )
 
         tok = str(
             pyjwt.encode(
@@ -256,7 +265,7 @@ def main() -> int:
             check=False,
         )
         result_summary = {
-            "measured_at_utc": datetime.now(UTC).isoformat(),
+            "measured_at_utc": clock.now().isoformat(),
             "host": "127.0.0.1:8019 (uvicorn loopback, InMemory stores)",
             "endpoint_baseline_ms": endpoint_stats,
             "locust_exit_code": proc.returncode,

@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth/auth-context";
-import { createSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import { supabaseAuth } from "@/lib/auth/supabase-actions";
+import { isSupabaseConfigured } from "@/lib/supabase/client";
 
 export default function SettingsPage() {
   const { me } = useAuth();
@@ -36,36 +37,25 @@ export default function SettingsPage() {
 
   const startMfaEnroll = async () => {
     setMfaStatus(null);
-    const supabase = createSupabaseBrowserClient();
-    if (!supabase) {
+    if (!supabaseReady) {
       setMfaStatus("Supabase Auth is not configured in this local environment.");
       return;
     }
-    const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp" });
-    if (error) {
-      setMfaStatus(error.message);
-      return;
+    try {
+      const data = await supabaseAuth<{ factor_id: string; uri: string }>({ action: "mfa_enroll" });
+      setMfaSecret({ factorId: data.factor_id, uri: data.uri });
+    } catch (err) {
+      setMfaStatus(err instanceof Error ? err.message : "MFA enrollment failed");
     }
-    setMfaSecret({ factorId: data.id, uri: data.totp.uri });
   };
 
   const verifyMfaEnroll = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!mfaSecret) return;
-    const supabase = createSupabaseBrowserClient();
-    if (!supabase) return;
-    const { data: ch, error: chErr } = await supabase.auth.mfa.challenge({ factorId: mfaSecret.factorId });
-    if (chErr) {
-      setMfaStatus(chErr.message);
-      return;
-    }
-    const { error: verErr } = await supabase.auth.mfa.verify({
-      factorId: mfaSecret.factorId,
-      challengeId: ch.id,
-      code: mfaCode,
-    });
-    if (verErr) {
-      setMfaStatus(verErr.message);
+    try {
+      await supabaseAuth({ action: "mfa_enroll_verify", factor_id: mfaSecret.factorId, code: mfaCode });
+    } catch (err) {
+      setMfaStatus(err instanceof Error ? err.message : "MFA verification failed");
       return;
     }
     setMfaSecret(null);

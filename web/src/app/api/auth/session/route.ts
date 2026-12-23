@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { verifySameOriginCsrf } from "@/lib/security/csrf";
 import { ACCESS_COOKIE, TENANT_COOKIE, backendApiBaseUrl } from "@/lib/security/session-cookies";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { MeResponseSchema } from "@/types/api/contracts";
 
 const SessionPostSchema = z.object({
@@ -17,6 +18,14 @@ const TenantPatchSchema = z.object({
 function isHttpsRequest(request: NextRequest): boolean {
   const xfp = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
   return request.nextUrl.protocol === "https:" || xfp === "https";
+}
+
+/**
+ * Production cookies are always `Secure`: a proxy that drops X-Forwarded-Proto must not
+ * downgrade the session cookie. Browsers still accept Secure cookies on http://localhost.
+ */
+function shouldUseSecureCookies(request: NextRequest): boolean {
+  return process.env.NODE_ENV === "production" || isHttpsRequest(request);
 }
 
 async function verifyWithBackend(token: string, tenantCode?: string | null) {
@@ -34,9 +43,23 @@ async function verifyWithBackend(token: string, tenantCode?: string | null) {
   });
 }
 
+/**
+ * The caller's API token, read only on the server: the operator-JWT HttpOnly cookie, or else the
+ * access token of the HttpOnly Supabase session cookies. Neither is ever returned to the browser.
+ */
+async function currentServerToken(): Promise<string | null> {
+  const cookieStore = await cookies();
+  const cookieToken = cookieStore.get(ACCESS_COOKIE)?.value;
+  if (cookieToken) return cookieToken;
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token ?? null;
+}
+
 export async function GET() {
   const cookieStore = await cookies();
-  const token = cookieStore.get(ACCESS_COOKIE)?.value;
+  const token = await currentServerToken();
   const tenantCode = cookieStore.get(TENANT_COOKIE)?.value ?? null;
 
   if (!token) {
@@ -92,7 +115,7 @@ export async function POST(request: NextRequest) {
       mfa_verified: me.aal === "aal2",
       me,
     });
-    const secureCookie = process.env.NODE_ENV === "production" && isHttpsRequest(request);
+    const secureCookie = shouldUseSecureCookies(request);
     response.cookies.set(ACCESS_COOKIE, access_token, {
       httpOnly: true,
       sameSite: "lax",
@@ -121,8 +144,7 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ detail: "CSRF origin validation failed" }, { status: 403 });
   }
 
-  const cookieStore = await cookies();
-  const token = cookieStore.get(ACCESS_COOKIE)?.value;
+  const token = await currentServerToken();
   if (!token) {
     return NextResponse.json({ detail: "No active session" }, { status: 401 });
   }
@@ -131,12 +153,20 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ detail: "Invalid tenant code" }, { status: 422 });
   }
   const nextTenant = parsed.data.tenant_code.toUpperCase();
-  const backendRes = await verifyWithBackend(token, nextTenant);
-  if (!backendRes.ok) {
-    const errBody = await backendRes.json().catch(() => ({ detail: "Tenant switch rejected" }));
-    return NextResponse.json(errBody, { status: backendRes.status });
+  let me: z.infer<typeof MeResponseSchema>;
+  try {
+    const backendRes = await verifyWithBackend(token, nextTenant);
+    if (!backendRes.ok) {
+      const errBody = await backendRes.json().catch(() => ({ detail: "Tenant switch rejected" }));
+      return NextResponse.json(errBody, { status: backendRes.status });
+    }
+    me = MeResponseSchema.parse(await backendRes.json());
+  } catch {
+    return NextResponse.json(
+      { detail: "Unable to reach PRAHARI backend to verify tenant switch." },
+      { status: 503 },
+    );
   }
-  const me = MeResponseSchema.parse(await backendRes.json());
   const response = NextResponse.json({
     authenticated: true,
     tenant_code: nextTenant,
@@ -146,7 +176,7 @@ export async function PATCH(request: NextRequest) {
   response.cookies.set(TENANT_COOKIE, nextTenant, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production" && isHttpsRequest(request),
+    secure: shouldUseSecureCookies(request),
     path: "/",
     maxAge: 60 * 60 * 8,
   });

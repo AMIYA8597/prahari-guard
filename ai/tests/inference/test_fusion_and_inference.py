@@ -93,6 +93,24 @@ def test_risk_fusion_handles_missing_and_stale_beneficiary_cleanly() -> None:
     assert combined_revoked.combined_assessment.risk_band == "HIGH"
     assert "PAYEE_CONSORTIUM_CONFIRMED" in combined_revoked.combined_assessment.reason_codes
 
+    # A consortium CLEARED status suppresses only the consortium prior: a revoked mobile is
+    # independent evidence and must still drive the score (it previously returned 0.20).
+    cleared_but_revoked = BeneficiaryRiskAssessment(
+        beneficiary_ref="acct-ben",
+        score=0.20,
+        status="AVAILABLE",
+        revoked_mobile=True,
+        consortium_level="CLEARED",
+    )
+    combined_cleared = svc.combine(
+        payer.model_copy(update={"calibrated_score": 0.15, "risk_band": "LOW"}),
+        cleared_but_revoked,
+    )
+    assert combined_cleared.beneficiary_assessment.score == pytest.approx(0.95)
+    assert combined_cleared.combined_assessment.risk_band == "HIGH"
+    cleared_only = cleared_but_revoked.model_copy(update={"revoked_mobile": False})
+    assert svc.combine(payer, cleared_only).beneficiary_assessment.score == pytest.approx(0.20)
+
 
 @pytest.mark.asyncio
 async def test_local_payer_provider_and_part1_adapter_work_and_fallback(tmp_path: Path) -> None:
@@ -206,19 +224,26 @@ def test_model_registry_lifecycle_gates_and_rollback(tmp_path: Path) -> None:
         artifact_sha256="deadbeef",
         leakage_checks_passed=False,
     )
-    registry.register(m1)
+    # A manifest with failing leakage checks is now refused at registration (it used to be
+    # stored and only blocked at promotion), so it can never reach the promotion path at all.
     with pytest.raises(ModelPromotionError, match="leakage_checks_passed"):
-        registry.promote(model_version="payer-lgbm-v1", target_state="APPROVED", approved_by="ops")
+        registry.register(m1)
+    with pytest.raises(FileNotFoundError):
+        registry.get("payer-lgbm-v1")
 
     # Fix leakage check & add model card -> promote & deploy v1
+    # Deployment now needs an explicit APPROVED step by someone other than the trainer
+    # (P3 item 26), so the test registers a trainer and approves before deploying.
     m1_ok = m1.model_copy(update={"leakage_checks_passed": True, "model_card_path": "docs/MODEL_CARD.md"})
-    registry.register(m1_ok)
+    registry.register(m1_ok, registered_by="trainer-1")
+    registry.promote(model_version="payer-lgbm-v1", target_state="APPROVED", approved_by="ami")
     dep1 = registry.promote(model_version="payer-lgbm-v1", target_state="DEPLOYED", approved_by="ami")
     assert dep1.approval_state == "DEPLOYED"
 
     # Deploy v2 -> auto-retires v1
     m2 = m1_ok.model_copy(update={"model_version": "payer-lgbm-v2", "metrics": {"pr_auc": 0.99}})
-    registry.register(m2)
+    registry.register(m2, registered_by="trainer-1")
+    registry.promote(model_version="payer-lgbm-v2", target_state="APPROVED", approved_by="ami")
     dep2 = registry.promote(model_version="payer-lgbm-v2", target_state="DEPLOYED", approved_by="ami")
     assert dep2.approval_state == "DEPLOYED"
     assert registry.get("payer-lgbm-v1").approval_state == "RETIRED"
@@ -231,3 +256,50 @@ def test_model_registry_lifecycle_gates_and_rollback(tmp_path: Path) -> None:
     assert rolled.approval_state == "DEPLOYED"
     assert rolled.rollback_from_version == "payer-lgbm-v2"
     assert registry.get("payer-lgbm-v2").approval_state == "RETIRED"
+
+
+def test_part1_adapter_reports_only_risk_raising_reasons() -> None:
+    """A SHAP item that lowered the score is never a fired indicator or customer-facing reason."""
+    from ai.schemas.explanation_schema import ReasonContributionItem
+    from ai.schemas.prediction_schema import PayerExplanationBlock
+
+    now = datetime(2026, 11, 20, 14, 0, tzinfo=UTC)
+    raised = ReasonContributionItem(
+        code="ACTIVE_CALL",
+        direction="INCREASED_RISK",
+        feature_name="session_on_active_call",
+        attribution_value=0.4,
+        analyst_text="call active",
+    )
+    lowered = ReasonContributionItem(
+        code="FIRST_TIME_PAYEE",
+        direction="DECREASED_RISK",
+        feature_name="first_time_payee",
+        attribution_value=-0.2,
+        analyst_text="known payee lowered risk",
+    )
+
+    class _Stub:
+        _loaded = None
+
+        def score_payment_sync(self, _ctx: object) -> PayerRiskAssessment:
+            return PayerRiskAssessment(
+                model_version="payer-lgbm-v1",
+                feature_schema_version="fs-1",
+                raw_score=0.3,
+                calibrated_score=0.3,
+                risk_band="LOW",
+                prediction_timestamp=now,
+                explanation=PayerExplanationBlock(top_reasons=[raised, lowered]),
+            )
+
+    adapter = Part1PayerModelAdapter(_Stub(), clock_fn=lambda: now)  # type: ignore[arg-type]
+    res = adapter.score(
+        features=_sample_fs1(),
+        amount_paise=50_000,
+        customer_age_years=30,
+        hour_ist=12,
+        session=SessionSignals(),
+    )
+    assert res.top_reasons == ("ACTIVE_CALL",)
+    assert res.fired_indicators == ("session_on_active_call",)

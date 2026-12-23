@@ -378,7 +378,8 @@ async def test_postgres_trace_repo_with_stub_engine() -> None:
             _Res([comp_row]),  # select complaint
             _Res([]),  # update trace RUNNING
             _Res([seed_txn]),  # seed credits
-            _Res([seed_txn]),  # txn rows
+            _Res([seed_txn]),  # debit prefetch
+            _Res([SimpleNamespace(tenant_id=tid, account_id=acct_id, rrn="RRN-1")]),  # credit prefetch
             _Res([SimpleNamespace(id=acct_id, tenant_id=tid, balance_paise=500_000)]),  # balances
             _Res([]),  # insert trace_recommendations
             _Res([done_trace]),  # update traces DONE

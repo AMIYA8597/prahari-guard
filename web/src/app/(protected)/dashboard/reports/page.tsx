@@ -1,9 +1,10 @@
 "use client";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, FileBarChart2, Plus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { FiledReportsCard } from "@/components/reports/FiledReportsCard";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { LoadingSkeleton } from "@/components/shared/LoadingSkeleton";
 import { PageHeader } from "@/components/shared/PageHeader";
@@ -27,6 +28,7 @@ import {
   type SopMisOut,
   type StrReportOut,
 } from "@/types/api/contracts";
+import { apiPath } from "@/lib/api/path";
 
 export default function ReportsPage() {
   const { me, apiClient } = useAuth();
@@ -38,6 +40,7 @@ export default function ReportsPage() {
   const [ncrpAckRef, setNcrpAckRef] = useState("");
   const [createdNcrp, setCreatedNcrp] = useState<NcrpReportOut | null>(null);
 
+  const queryClient = useQueryClient();
   const canReadReports = hasPermission(me?.permissions, PERMISSIONS.REPORTS_READ);
   const canStr = hasPermission(me?.permissions, PERMISSIONS.REPORTS_EXPORT_STR);
   const canNcrp = hasPermission(me?.permissions, PERMISSIONS.REPORTS_EXPORT_NCRP);
@@ -65,23 +68,32 @@ export default function ReportsPage() {
         { case_id: strCaseId.trim(), summary: strSummary.trim() || null },
         { schema: StrReportOutSchema },
       ),
-    onSuccess: (rep) => setCreatedStr(rep),
+    onSuccess: (rep) => {
+      setCreatedStr(rep);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.strReports({ limit: 50 }) });
+    },
   });
 
   const approveStrMut = useMutation({
     mutationFn: (reportId: string) =>
-      apiClient.post<StrReportOut>(`/v1/reports/str/${reportId}:approve`, {}, { schema: StrReportOutSchema }),
-    onSuccess: (rep) => setCreatedStr(rep),
+      apiClient.post<StrReportOut>(apiPath`/v1/reports/str/${reportId}:approve`, {}, { schema: StrReportOutSchema }),
+    onSuccess: (rep) => {
+      setCreatedStr(rep);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.strReports({ limit: 50 }) });
+    },
   });
 
   const createNcrpMut = useMutation({
     mutationFn: () =>
       apiClient.post<NcrpReportOut>(
-        `/v1/reports/ncrp/${ncrpHoldId.trim()}`,
+        apiPath`/v1/reports/ncrp/${ncrpHoldId.trim()}`,
         ncrpAckRef.trim() ? { ack_ref: ncrpAckRef.trim() } : {},
         { schema: NcrpReportOutSchema },
       ),
-    onSuccess: (rep) => setCreatedNcrp(rep),
+    onSuccess: (rep) => {
+      setCreatedNcrp(rep);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ncrpReports({ limit: 50 }) });
+    },
   });
 
   const downloadCsv = async (path: string, filename: string) => {
@@ -223,6 +235,13 @@ export default function ReportsPage() {
             </CardContent>
           </Card>
         </div>
+      )}
+
+      {canReadReports && (
+        <section aria-label="Filed reports" className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <FiledReportsCard kind="str" />
+          <FiledReportsCard kind="ncrp" />
+        </section>
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

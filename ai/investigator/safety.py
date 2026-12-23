@@ -6,6 +6,7 @@ import re
 import unicodedata
 
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
+_DELIMITER_RE = re.compile(r"<\s*(/?)\s*untrusted_data", re.I)
 
 _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -39,9 +40,9 @@ def normalize_untrusted_text(text: str) -> str:
 def wrap_untrusted_text(source: str, text: str, *, max_chars: int = 800) -> str:
     """Delimit untrusted customer/transaction/document text cleanly as inert data."""
     normalized = normalize_untrusted_text(text)
-    cleaned = normalized.replace("<UNTRUSTED_DATA", "[UNTRUSTED_DATA").replace(
-        "</UNTRUSTED_DATA>", "[/UNTRUSTED_DATA]"
-    )
+    # Neutralise any spelling of the delimiter (case, inner spaces, closing slash) so embedded
+    # text can never close the wrapper early and smuggle instructions out of the data block.
+    cleaned = _DELIMITER_RE.sub(lambda m: f"[{m.group(1)}UNTRUSTED_DATA", normalized)
     return f'<UNTRUSTED_DATA source="{source}">{cleaned[:max_chars]}</UNTRUSTED_DATA>'
 
 

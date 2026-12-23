@@ -2,22 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from time import perf_counter
 from typing import Any
 from uuid import UUID
 
 import structlog
 
-from prahari.adapters.models.yaml_loader import (
-    load_baseline_payer_model,
-    load_default_compiled_policy,
-)
 from prahari.core.clock import Clock
-from prahari.core.crypto import BlindIndexer, ConsortiumHasher, KeyProvider, normalise
+from prahari.core.crypto import AesGcmKeyring, BlindIndexer, ConsortiumHasher, KeyProvider, normalise
 from prahari.core.errors import (
     ConflictError,
     ForbiddenError,
@@ -29,11 +27,13 @@ from prahari.core.ids import new_id
 from prahari.core.metrics import (
     DECISIONS_TOTAL,
     DEGRADED_DECISIONS_TOTAL,
+    FEATURE_STORE_ERRORS_TOTAL,
     SCORE_LATENCY_SECONDS,
     SCORE_STAGE_SECONDS,
 )
+from prahari.core.money import Paise, format_inr
 from prahari.core.pagination import Page
-from prahari.core.timeutil import IST
+from prahari.core.timeutil import IST, ensure_utc
 from prahari.domain.enums import (
     CounterpartyKind,
     IdentifierType,
@@ -65,9 +65,11 @@ from prahari.ports.feature_store import (
     PaymentAttemptEvent,
     PaymentExecutedEvent,
 )
+from prahari.ports.notices import NoticeRendererPort
 from prahari.ports.payments import (
     ActorContext,
     CreateDecisionCommand,
+    CustomerNotice,
     PayerContext,
     PaymentDecisionRecord,
     PaymentEventRecord,
@@ -77,6 +79,18 @@ from prahari.ports.payments import (
 from prahari.settings import Settings
 
 _LOG = structlog.get_logger(__name__)
+
+
+def _feature_write_failed(kind: str, decision_id: UUID, exc: Exception) -> None:
+    """Record a post-commit feature-store failure without PII (decision id and error type only)."""
+    FEATURE_STORE_ERRORS_TOTAL.labels(impl=f"post_commit_{kind}").inc()
+    _LOG.error(
+        "feature_store_write_failed",
+        kind=kind,
+        decision_id=str(decision_id),
+        error_type=type(exc).__name__,
+    )
+
 
 _APP_RAILS: frozenset[PaymentRail] = frozenset(
     {PaymentRail.UPI, PaymentRail.IMPS, PaymentRail.NEFT, PaymentRail.RTGS, PaymentRail.INTRA}
@@ -101,15 +115,15 @@ def _resolve_payee_hashes(
         bidx = blind.digest(IdentifierType.VPA, cmd.payee_vpa)
         _, net_id = consortium.net_id(IdentifierType.VPA, cmd.payee_vpa)
         return bidx, net_id
-    if cmd.payee_kind is CounterpartyKind.ACCOUNT:
-        if cmd.payee_account_number is None:
-            msg = "account_number is required for ACCOUNT payee"
+    if cmd.payee_kind is CounterpartyKind.ACCOUNT and cmd.payee_account_number is None:
+        msg = "account_number is required for ACCOUNT payee"
+        raise ValidationError(msg)
+    if cmd.payee_account_number is not None:
+        if not cmd.payee_ifsc:
+            # Never guess the bank: a default IFSC would attribute another bank's risk.
+            msg = "ifsc is required with account_number"
             raise ValidationError(msg)
-        target = (
-            f"{cmd.payee_ifsc}:{cmd.payee_account_number}"
-            if cmd.payee_ifsc
-            else f"PRBA0000001:{cmd.payee_account_number}"
-        )
+        target = f"{cmd.payee_ifsc}:{cmd.payee_account_number}"
         bidx = blind.digest(IdentifierType.ACCOUNT, target)
         _, net_id = consortium.net_id(IdentifierType.ACCOUNT, target)
         return bidx, net_id
@@ -117,8 +131,13 @@ def _resolve_payee_hashes(
         bidx = blind.digest(IdentifierType.MOBILE, cmd.payee_mobile)
         _, net_id = consortium.net_id(IdentifierType.MOBILE, cmd.payee_mobile)
         return bidx, net_id
-    seed_val = (cmd.payee_account_number or cmd.payee_vpa or cmd.payee_kind.value).encode("utf-8")
-    return hashlib.sha256(seed_val).digest(), None
+    if cmd.payee_vpa:
+        # Keyed blind index (R13), never an unkeyed hash of the identifier.
+        bidx = blind.digest(IdentifierType.VPA, cmd.payee_vpa)
+        _, net_id = consortium.net_id(IdentifierType.VPA, cmd.payee_vpa)
+        return bidx, net_id
+    msg = f"payee {cmd.payee_kind.value} needs a vpa, mobile or account_number"
+    raise ValidationError(msg)
 
 
 def _build_facts(
@@ -170,24 +189,35 @@ def _build_facts(
     }
 
 
-def _build_warning_message(reasons: tuple[str, ...], language: str) -> dict[str, Any]:
+def warning_template_for(reasons: tuple[str, ...]) -> str:
+    """Pick the scam-warning notice template that best matches the policy reasons."""
     if "ON_ACTIVE_CALL" in reasons:
-        tmpl = "SCAM_WARNING_ON_CALL"
-    elif "LIQUIDITY_EVENT_72H" in reasons or "AMOUNT_SPIKE" in reasons:
-        tmpl = "SCAM_WARNING_INVESTMENT"
-    else:
-        tmpl = "SCAM_WARNING_NEW_PAYEE"
+        return "SCAM_WARNING_ON_CALL"
+    if "LIQUIDITY_EVENT_72H" in reasons or "AMOUNT_SPIKE" in reasons:
+        return "SCAM_WARNING_INVESTMENT"
+    return "SCAM_WARNING_NEW_PAYEE"
 
-    if language == "hi":
-        text = f"[{tmpl}] Satark rahein: anjaan call par paise na bhejein. Cyber helpline 1930."
-    elif language == "bn":
-        text = f"[{tmpl}] Satarko thakun: ochena call-e taka pathaben na. Cyber helpline 1930."
-    else:
-        text = (
-            f"[{tmpl}] Pause before paying: callers pressuring urgent transfers or FD breaks "
-            "may be scammers. Cyber helpline: 1930."
-        )
-    return {"template_id": tmpl, "language": language, "text": text}
+
+def build_warning_message(
+    renderer: NoticeRendererPort,
+    *,
+    reasons: tuple[str, ...],
+    language: str,
+    amount_paise: int,
+    helpline: str,
+) -> dict[str, Any]:
+    """Render the customer warning from the versioned template (R21), never from inline text.
+
+    The renderer falls back to the approved English template when the requested translation is
+    missing or not yet approved, and the returned `language` says which one was used.
+    """
+    rendered = renderer.render(
+        template_id=warning_template_for(reasons),
+        language=language,
+        channel="IN_APP",
+        context={"amount_inr": format_inr(Paise(amount_paise)), "helpline": helpline},
+    )
+    return {"template_id": rendered.template_id, "language": rendered.language, "text": rendered.body}
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,10 +243,15 @@ class ScoreInput:
 
 @dataclass(frozen=True, slots=True)
 class ScoringConfigDeps:
-    """Optional overrides for PaymentScoringService models, policy, and key provider."""
+    """Model, policy, renderer and keys for PaymentScoringService, built by the composition root.
 
-    payer_model: PayerRiskModel | None = None
-    default_policy: CompiledPolicy | None = None
+    The application layer never loads YAML or templates itself (R17): `api/v1/deps_b6.py`
+    resolves these from adapters and passes them in.
+    """
+
+    payer_model: PayerRiskModel
+    default_policy: CompiledPolicy
+    notice_renderer: NoticeRendererPort
     key_provider: KeyProvider | None = None
 
 
@@ -230,19 +265,17 @@ class PaymentScoringService:
         feature_store: FeatureStore,
         settings: Settings,
         clock: Clock,
-        model_deps: ScoringConfigDeps | None = None,
+        model_deps: ScoringConfigDeps,
     ) -> None:
         self.repo = repo
         self.feature_store = feature_store
         self.settings = settings
         self.clock = clock
-        deps = model_deps or ScoringConfigDeps()
+        deps = model_deps
         self._key_provider = deps.key_provider
-        self._payer_model = deps.payer_model or load_baseline_payer_model()
-        if deps.default_policy is None:
-            _, default_policy = load_default_compiled_policy(settings.POLICY_DEFAULT_PATH)
-        else:
-            default_policy = deps.default_policy
+        self._payer_model = deps.payer_model
+        self._notice_renderer: NoticeRendererPort = deps.notice_renderer
+        default_policy = deps.default_policy
         self._default_policy = default_policy
         self._compiled_cache: dict[str, CompiledPolicy] = {default_policy.content_hash: default_policy}
 
@@ -265,6 +298,40 @@ class PaymentScoringService:
             ConsortiumHasher(self.settings.consortium_keys, self.settings.CONSORTIUM_ACTIVE_KID),
         )
 
+    def _delay_notice(
+        self,
+        *,
+        tenant_id: UUID,
+        language: str,
+        score: ScoreInput,
+        release_at: datetime,
+    ) -> CustomerNotice:
+        """Render and encrypt the PAYMENT_DELAYED customer notice (queued with the decision, R19)."""
+        rendered = self._notice_renderer.render(
+            template_id="PAYMENT_DELAYED",
+            language=language,
+            channel="IN_APP",
+            context={
+                "txn_ref": score.txn_ref,
+                "amount_inr": format_inr(Paise(score.amount_paise)),
+                "release_at_ist": ensure_utc(release_at).astimezone(IST).strftime("%d %b %Y, %I:%M %p"),
+                "helpline": self.settings.CYBER_HELPLINE,
+            },
+        )
+        keyring = (
+            self._key_provider.get_pii_keyring()
+            if self._key_provider is not None
+            else AesGcmKeyring(self.settings.pii_keys, self.settings.PII_ACTIVE_KID)
+        )
+        return CustomerNotice(
+            template_id=rendered.template_id,
+            template_version=rendered.template_version,
+            template_sha256=rendered.template_sha256,
+            language=rendered.language,
+            body_enc=keyring.encrypt(rendered.body, aad=str(tenant_id).encode("utf-8")),
+            due_at=self.clock.now(),
+        )
+
     async def _evaluate_policies(
         self,
         *,
@@ -273,7 +340,7 @@ class PaymentScoringService:
         payer_ctx: PayerContext,
         risks: tuple[ModelScoreResult, PayeeRiskFused],
         feat_res: FeatureReadResult,
-    ) -> tuple[CompiledPolicy, PolicyEvalResult]:
+    ) -> tuple[CompiledPolicy, PolicyEvalResult, dict[str, Any], tuple[str, ...]]:
         payer_res, payee_res = risks
         active_pol_rec, shadow_pol_rec = await self.repo.get_active_and_shadow_policies(tenant_id=tenant_id)
         active_policy = (
@@ -304,7 +371,7 @@ class PaymentScoringService:
                     active_action=pol_res.action.value,
                     shadow_action=shadow_res.action.value,
                 )
-        return active_policy, pol_res
+        return active_policy, pol_res, facts, merged_top_reasons
 
     async def score_payment(
         self,
@@ -358,13 +425,19 @@ class PaymentScoringService:
             if payer_ctx.birth_year is not None
             else None
         )
-        payer_res = self._payer_model.score(
-            features=feat_res.features,
-            amount_paise=cmd.amount_paise,
-            customer_age_years=age_years,
-            hour_ist=cmd.initiated_at.astimezone(IST).hour,
-            session=cmd.session,
-        )
+        score_kwargs: dict[str, Any] = {
+            "features": feat_res.features,
+            "amount_paise": cmd.amount_paise,
+            "customer_age_years": age_years,
+            "hour_ist": cmd.initiated_at.astimezone(IST).hour,
+            "session": cmd.session,
+        }
+        if getattr(self._payer_model, "is_blocking", False):
+            # ONNX/SHAP inference is CPU-bound: keep it off the event loop (R18), otherwise
+            # one scoring call stalls every other request on the single worker.
+            payer_res = await asyncio.to_thread(partial(self._payer_model.score, **score_kwargs))
+        else:
+            payer_res = self._payer_model.score(**score_kwargs)
         payee_res = fuse_payee_risk(
             local=feat_res.features.payee_local_mule_score,
             consortium=feat_res.features.payee_consortium_level,
@@ -374,7 +447,7 @@ class PaymentScoringService:
         SCORE_STAGE_SECONDS.labels(stage="model").observe(perf_counter() - t_model0)
 
         t_pol0 = perf_counter()
-        active_policy, pol_res = await self._evaluate_policies(
+        active_policy, pol_res, facts, merged_top_reasons = await self._evaluate_policies(
             tenant_id=actor.tenant_id,
             cmd=cmd,
             payer_ctx=payer_ctx,
@@ -395,8 +468,24 @@ class PaymentScoringService:
         decision_id = new_id()
         latency_ms = round((perf_counter() - t0) * 1000.0, 2)
         warning_msg = (
-            _build_warning_message(pol_res.reasons, payer_ctx.preferred_language)
+            build_warning_message(
+                self._notice_renderer,
+                reasons=pol_res.reasons,
+                language=payer_ctx.preferred_language,
+                amount_paise=cmd.amount_paise,
+                helpline=self.settings.CYBER_HELPLINE,
+            )
             if "WARN" in pol_res.obligations
+            else None
+        )
+        delay_notice = (
+            self._delay_notice(
+                tenant_id=actor.tenant_id,
+                language=payer_ctx.preferred_language,
+                score=cmd,
+                release_at=schedule.release_at,
+            )
+            if "DELAY" in pol_res.obligations and schedule.release_at is not None
             else None
         )
         response_body: dict[str, Any] = {
@@ -449,7 +538,13 @@ class PaymentScoringService:
             policy_version=active_policy.version,
             policy_hash=active_policy.content_hash,
             feature_schema_version=FEATURE_SCHEMA_VERSION,
-            feature_snapshot=feat_res.features.to_dict(),
+            # The exact policy inputs are kept with the (append-only) snapshot so policy
+            # simulation can replay real decisions instead of assuming facts (R1).
+            feature_snapshot={
+                **feat_res.features.to_dict(),
+                "policy_facts": facts,
+                "model_top_reasons": list(merged_top_reasons),
+            },
             degraded=feat_res.degraded,
             server_latency_ms=latency_ms,
             state=schedule.state,
@@ -482,22 +577,29 @@ class PaymentScoringService:
                 audit_actor_type=actor.actor_type,
                 audit_actor_id=actor.actor_id,
                 request_id=actor.request_id,
+                customer_id=payer_ctx.customer_id,
+                customer_notice=delay_notice,
             )
         )
         if not created:
             return persisted_body, True
 
-        await self.feature_store.record_payment_attempt(
-            PaymentAttemptEvent(
-                tenant_id=actor.tenant_id,
-                payer_account_id=payer_ctx.account_id,
-                decision_id=decision_id,
-                amount_paise=cmd.amount_paise,
-                payee_bidx=payee_bidx,
-                at=now,
-                is_new_payee=bool(feat_res.features.first_time_payee),
+        # The decision is already committed: a feature-store failure must not turn it into a 500
+        # (the client would retry and get a replay, so the attempt would be lost silently anyway).
+        try:
+            await self.feature_store.record_payment_attempt(
+                PaymentAttemptEvent(
+                    tenant_id=actor.tenant_id,
+                    payer_account_id=payer_ctx.account_id,
+                    decision_id=decision_id,
+                    amount_paise=cmd.amount_paise,
+                    payee_bidx=payee_bidx,
+                    at=now,
+                    is_new_payee=bool(feat_res.features.first_time_payee),
+                )
             )
-        )
+        except Exception as exc:  # best-effort after commit; logged and counted
+            _feature_write_failed("payment_attempt", decision_id, exc)
 
         SCORE_LATENCY_SECONDS.labels(degraded=str(feat_res.degraded).lower()).observe(perf_counter() - t0)
         DECISIONS_TOTAL.labels(action=pol_res.action.value).inc()
@@ -584,15 +686,18 @@ class PaymentScoringService:
             )
         )
         if tr.to_state is PaymentState.EXECUTED:
-            await self.feature_store.record_payment_executed(
-                PaymentExecutedEvent(
-                    tenant_id=actor.tenant_id,
-                    payer_account_id=dec.payer_account_id,
-                    payee_bidx=dec.payee_bidx,
-                    amount_paise=dec.amount_paise,
-                    at=now,
+            try:
+                await self.feature_store.record_payment_executed(
+                    PaymentExecutedEvent(
+                        tenant_id=actor.tenant_id,
+                        payer_account_id=dec.payer_account_id,
+                        payee_bidx=dec.payee_bidx,
+                        amount_paise=dec.amount_paise,
+                        at=now,
+                    )
                 )
-            )
+            except Exception as exc:  # best-effort after commit; logged and counted
+                _feature_write_failed("payment_executed", dec.id, exc)
         return updated
 
     async def record_outcome(
@@ -601,13 +706,21 @@ class PaymentScoringService:
         actor: ActorContext,
         decision_id: UUID,
         outcome: str,
+        occurred_at: datetime | None = None,
+        rrn: str | None = None,
     ) -> PaymentDecisionRecord:
         ev = PaymentEvent.OUTCOME_EXECUTED if outcome == "EXECUTED" else PaymentEvent.OUTCOME_FAILED
+        details: dict[str, Any] = {"outcome": outcome}
+        # The rail's own settlement time and RRN are evidence: keep them on the event row.
+        if occurred_at is not None:
+            details["rail_occurred_at"] = ensure_utc(occurred_at).isoformat()
+        if rrn is not None:
+            details["rrn"] = rrn
         return await self._apply_transition(
             actor=actor,
             decision_id=decision_id,
             event=ev,
-            details={"outcome": outcome},
+            details=details,
         )
 
     async def cancel_delayed_payment(

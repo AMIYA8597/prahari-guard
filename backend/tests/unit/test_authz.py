@@ -407,4 +407,7 @@ def test_central_evaluate_authorization_scopes_roles_mfa_and_sod() -> None:
         ).http_status
         == 403
     )
-    assert evaluate_authorization(actor=analyst, action="unmapped.read", resource=None).allowed is True
+    # Unmapped actions fail closed (previously allowed: that encoded a fail-open default).
+    unmapped = evaluate_authorization(actor=analyst, action="unmapped.read", resource=None)
+    assert unmapped.allowed is False
+    assert unmapped.http_status == 403

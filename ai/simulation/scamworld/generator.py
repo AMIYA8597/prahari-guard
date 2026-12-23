@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -22,7 +23,7 @@ from ai.simulation.scamworld.normal_behaviour import (
 )
 from ai.simulation.scamworld.scam_scenarios import generate_app_scam_scenarios
 
-GENERATOR_VERSION = "scamworld-v1.0.0"
+GENERATOR_VERSION = "scamworld-v1.1.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +36,16 @@ class ScamWorldConfig:
     drift_preset: str = "baseline"
     n_digital_arrest: int = 22
     n_investment_scam: int = 22
+
+
+def scamworld_config_dict(cfg: ScamWorldConfig) -> dict[str, Any]:
+    """JSON-safe generator config (incl. resolved drift parameters) for dataset manifests."""
+    drift = DRIFT_PRESETS.get(cfg.drift_preset, DRIFT_PRESETS["baseline"])
+    return {
+        **{k: v.isoformat() if isinstance(v, datetime) else v for k, v in asdict(cfg).items()},
+        "generator_version": GENERATOR_VERSION,
+        "drift_params": asdict(drift),
+    }
 
 
 @dataclass(slots=True)
@@ -142,11 +153,8 @@ def generate_scamworld_dataset(
             version=cfg.version,
             generator_version=GENERATOR_VERSION,
             manifest_dir=manifest_dir,
+            extra={"scamworld_config": scamworld_config_dict(cfg)},
         )
-        manifest.extra["scamworld_config"] = {
-            **{k: str(v) if isinstance(v, datetime) else v for k, v in asdict(cfg).items()},
-            "drift_params": asdict(drift),
-        }
 
     return ScamWorldDataset(
         transactions_df=txns_df,

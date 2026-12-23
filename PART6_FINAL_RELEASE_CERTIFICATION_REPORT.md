@@ -54,7 +54,7 @@
   - **Closed (`SEC-OPEN-02`)**: Upgraded `next` (`15.5.29 -> 16.5.0`), `eslint-config-next` (`15.5.29 -> 16.5.0`), and `zod` (`3.25.76 -> 4.6.7`). `web` `npm audit --omit=dev` now reports **`0` vulnerabilities** (`3` dev-only `vitest@3.2.7` advisories remain, unshipped in production builds).
   - **Backend**: `uv run pip-audit` reported **`0` vulnerabilities**; `uv run bandit -r src -q` clean.
   - **New Finding (`SEC-OPEN-06`)**: Auditing `ai/.venv` (`196` distributions) found **`75` CVE entries across `6` packages** (`mlflow 3.2.0`, `langchain-core 1.1.0`, `langgraph-checkpoint 3.0.1`, `langgraph-sdk 0.3.15`, `langsmith 0.4.52`, `pyarrow 21.0.0`). Default `backend/.venv` does not bundle/load these dependencies.
-- **Secrets & SBOM (`FINAL_SUPPLY_CHAIN_REPORT.md`)**: `gitleaks git` clean across `17` commits (`2.42 MB`); working-tree `gitleaks dir` surfaced `3` verified test-fixture/field-name false positives (`0` real secrets). Regenerated CycloneDX SBOM at [part6_sbom.cdx.json](file:///d:/work/prahari-Guard/evidence/part6_sbom.cdx.json) (`1,148` components vs `1,131` in Part 5).
+- **Secrets & SBOM (`FINAL_SUPPLY_CHAIN_REPORT.md`)**: `gitleaks git` clean across `17` commits (`2.42 MB`); working-tree `gitleaks dir` surfaced `3` verified test-fixture/field-name false positives (`0` real secrets). Regenerated CycloneDX SBOM at [part6_sbom.cdx.json](./evidence/part6_sbom.cdx.json) (`1,148` components vs `1,131` in Part 5).
 
 ---
 

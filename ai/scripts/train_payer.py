@@ -22,6 +22,9 @@ def main() -> int:
                 "calibration": (
                     res.manifest.calibration.model_dump(mode="json") if res.manifest.calibration else None
                 ),
+                "thresholds": [t.model_dump(mode="json") for t in res.manifest.thresholds],
+                "leakage_checks_passed": res.manifest.leakage_checks_passed,
+                "leakage_report": res.manifest.leakage_report,
             },
             indent=2,
         ),

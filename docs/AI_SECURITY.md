@@ -23,7 +23,7 @@
   - Payer LightGBM: `payer-lgbm-v1.onnx` + JSON booster envelope (`payer-lgbm-v1.lgbm.json`).
   - Mule XGBoost & Hybrid: native XGBoost JSON (`mule-xgb-tabular-v1.xgb.json`, `mule-hybrid-v1.xgb.json`).
   - Calibrators: pure JSON parameters (`*_calibrator.json`).
-- **Mandatory Integrity Verification:** `ProbabilityCalibrator.load`, `PayerLightGBMModel.load`, `MuleXGBoostModel.load`, and ONNX loaders require a non-null SHA-256 checksum matching `ModelManifest` and raise `ValueError` on mismatch or missing digest.
+- **Mandatory Integrity Verification:** `ProbabilityCalibrator.load`, `PayerLightGBMModel.load`, `MuleXGBoostModel.load`, and ONNX loaders require a non-null SHA-256 checksum matching `ModelManifest` and raise `ValueError` on mismatch or missing digest. Each artifact is read once and both hashed and deserialized from the same bytes (`sha256_bytes`), so the file cannot change between the check and the load; the ONNX session is built from the verified bytes (`InferenceSession(onnx_bytes, ...)`). Tests: `tests/inference/test_artifact_integrity.py`.
 - **Verification:** `uv run bandit -r . -x ./.venv,./tests -q` in `ai/` reports **0 issues**; `tests/security/test_investigator_security.py` verifies zero-width evasion detection, fail-closed hallucination blocking, and checksum enforcement.
 
 ## 4. Graph & Trace DoS Protection

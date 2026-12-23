@@ -5,9 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from prahari.adapters.models.ai_bridge import AiPayerModelBridge
+import pytest
+
+from prahari.adapters.models import ai_bridge as bridge_mod
+from prahari.adapters.models.ai_bridge import AiModelUnavailableError, AiPayerModelBridge
 from prahari.adapters.models.yaml_loader import load_baseline_payer_model
-from prahari.api.v1.deps_b6 import get_payer_model
+from prahari.api.v1.deps_b6 import build_payer_model, get_payer_model
+from prahari.core.ai_runtime import locate_ai_package
 from prahari.domain.features.schema import FeatureSchemaFs1
 from prahari.domain.scoring import ModelScoreResult, SessionSignals
 from prahari.main import create_app
@@ -77,7 +81,12 @@ def test_ai_payer_bridge_falls_back_cleanly_when_adapter_raises() -> None:
 
 
 def test_calibrated_manifest_blocked_in_prod_authoritative_inference() -> None:
-    """Verify CALIBRATED manifest is refused in prod (`require_approved=True`) and falls back to YAML."""
+    """A CALIBRATED (unapproved) manifest is refused in prod, and the service fails closed.
+
+    Previously prod logged a warning and silently scored with the YAML baseline, so a
+    tampered or unapproved model looked healthy (CODEBASE_MAP §10.3). Prod now raises; the
+    app lifespan builds the model eagerly, so this stops startup instead of serving.
+    """
     manifest = (
         Path(__file__).resolve().parents[3] / "ai" / "artifacts" / "manifests" / "payer-lgbm-v1.manifest.json"
     )
@@ -91,15 +100,31 @@ def test_calibrated_manifest_blocked_in_prod_authoritative_inference() -> None:
     )
     app = create_app(prod_settings)
     fake_req = SimpleNamespace(app=app)
-    model = get_payer_model(fake_req)  # type: ignore[arg-type]
+    # The reason is provider_not_loaded where the AI deps are installed (unapproved manifest)
+    # and ai_dependencies_missing in the lean backend venv; either way prod refuses.
+    with pytest.raises(AiModelUnavailableError, match="ONNX payer model unavailable"):
+        get_payer_model(fake_req)  # type: ignore[arg-type]
+    assert getattr(app.state, "payer_model", None) is None
+
+
+def test_non_prod_onnx_falls_back_with_a_recorded_reason() -> None:
+    model = build_payer_model(
+        make_test_settings(PAYER_MODEL_PROVIDER="onnx", AI_MANIFEST_PATH="missing.json")
+    )
     assert isinstance(model, AiPayerModelBridge)
     assert model.is_onnx_active is False
-    assert model.model_label == load_baseline_payer_model().model_label
-    res = model.score(
-        features=_sample_features(),
-        amount_paise=2_000_000,
-        customer_age_years=66,
-        hour_ist=21,
-        session=SessionSignals(on_active_call=True, call_duration_seconds=240, screen_share_active=True),
-    )
-    assert 0.0 <= res.score <= 1.0
+    assert model.unavailable_reason == "manifest_not_found"
+
+
+def test_strict_bridge_raises_when_ai_package_is_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bridge_mod, "locate_ai_package", lambda: None)
+    with pytest.raises(AiModelUnavailableError, match="ai_package_missing"):
+        AiPayerModelBridge(strict=True)
+    lenient = AiPayerModelBridge()
+    assert lenient.unavailable_reason == "ai_package_missing"
+
+
+def test_ai_package_is_located_from_a_source_checkout() -> None:
+    root = locate_ai_package()
+    assert root is not None
+    assert (root / "inference" / "provider.py").is_file()

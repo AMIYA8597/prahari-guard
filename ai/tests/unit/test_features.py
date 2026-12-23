@@ -6,6 +6,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -14,6 +15,7 @@ from ai.features.mule.builder import build_mule_feature_dataset, row_to_mule_fea
 from ai.features.payer.builder import (
     build_offline_payer_feature_dataset,
     compute_online_payer_features_from_fs1,
+    feature_dict_to_vector,
 )
 from ai.features.registry import FEATURE_REGISTRY, render_feature_dictionary_markdown
 from ai.features.validation import validate_feature_frame
@@ -24,6 +26,7 @@ from ai.features.versioning import (
 )
 from ai.simulation.scamworld.generator import ScamWorldConfig, generate_scamworld_dataset
 from prahari.adapters.features.memory import InMemoryFeatureStore
+from prahari.domain.features.schema import FeatureSchemaFs1
 from prahari.domain.scoring import SessionSignals
 from prahari.ports.feature_store import (
     AccountRegistration,
@@ -90,7 +93,7 @@ def test_offline_payer_mule_and_graph_feature_pipelines() -> None:
     assert validate_feature_frame(g_df, MULE_GRAPH_STAT_FEATURES) == []
 
 
-def test_offline_online_payer_feature_parity() -> None:
+def _two_txn_fixture() -> tuple[pd.DataFrame, pd.DataFrame, datetime]:
     """Identical historical records must yield identical core fs-1 & derived features offline vs online."""
     t0 = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)
     payer_ref = "PRBA_ACCT_000001"
@@ -156,57 +159,68 @@ def test_offline_online_payer_feature_parity() -> None:
         ]
     )
 
+    return txns, accts, t0
+
+
+async def _served_fs1(t0: datetime) -> FeatureSchemaFs1:
+    """Replay the same history into the backend feature store and read what scoring sees."""
+    store = InMemoryFeatureStore()
+    tid = uuid4()
+    p_id = uuid4()
+    b_id = uuid4()
+    store.register_account(
+        AccountRegistration(
+            tenant_id=tid,
+            account_id=b_id,
+            account_bidx=b"payee_b",
+            opened_at=t0 - timedelta(days=40),
+            account_type_class="INDIVIDUAL",
+            verified_merchant=False,
+        )
+    )
+    await store.record_payment_attempt(
+        PaymentAttemptEvent(
+            tenant_id=tid,
+            payer_account_id=p_id,
+            decision_id=uuid4(),
+            amount_paise=50_000,
+            payee_bidx=b"payee_a",
+            at=t0,
+            is_new_payee=True,
+        )
+    )
+    await store.record_payment_executed(
+        PaymentExecutedEvent(
+            tenant_id=tid,
+            payer_account_id=p_id,
+            payee_bidx=b"payee_a",
+            amount_paise=50_000,
+            at=t0,
+        )
+    )
+    res = await store.read_scoring_features(
+        FeatureReadQuery(
+            tenant_id=tid,
+            payer_account_id=p_id,
+            payer_customer_id=uuid4(),
+            payee_bidx=b"payee_b",
+            payee_net_id=None,
+            now=t0 + timedelta(minutes=20),
+        )
+    )
+    return res.features
+
+
+def test_offline_online_payer_feature_parity() -> None:
+    txns, accts, t0 = _two_txn_fixture()
     offline = build_offline_payer_feature_dataset(txns, accts)
     off_row = offline.iloc[1].to_dict()
 
     # Reconstruct identical history inside Part 1 InMemoryFeatureStore
     async def _run_online() -> dict[str, object]:
-        store = InMemoryFeatureStore()
-        tid = uuid4()
-        p_id = uuid4()
-        b_id = uuid4()
-        store.register_account(
-            AccountRegistration(
-                tenant_id=tid,
-                account_id=b_id,
-                account_bidx=b"payee_b",
-                opened_at=t0 - timedelta(days=40),
-                account_type_class="INDIVIDUAL",
-                verified_merchant=False,
-            )
-        )
-        await store.record_payment_attempt(
-            PaymentAttemptEvent(
-                tenant_id=tid,
-                payer_account_id=p_id,
-                decision_id=uuid4(),
-                amount_paise=50_000,
-                payee_bidx=b"payee_a",
-                at=t0,
-                is_new_payee=True,
-            )
-        )
-        await store.record_payment_executed(
-            PaymentExecutedEvent(
-                tenant_id=tid,
-                payer_account_id=p_id,
-                payee_bidx=b"payee_a",
-                amount_paise=50_000,
-                at=t0,
-            )
-        )
-        res = await store.read_scoring_features(
-            FeatureReadQuery(
-                tenant_id=tid,
-                payer_account_id=p_id,
-                payer_customer_id=uuid4(),
-                payee_bidx=b"payee_b",
-                payee_net_id=None,
-                now=t0 + timedelta(minutes=20),
-            )
-        )
+        fs1 = await _served_fs1(t0)
         return compute_online_payer_features_from_fs1(
-            fs1=res.features,
+            fs1=fs1,
             amount_paise=250_000,
             event_ts=t0 + timedelta(minutes=20),
             session=SessionSignals(),
@@ -236,3 +250,40 @@ def test_offline_online_payer_feature_parity() -> None:
             assert on_row[key] == pytest.approx(off_row[key])
         else:
             assert on_row[key] == off_row[key]
+
+
+def test_serving_parity_training_features_equal_served_features_for_every_model_column() -> None:
+    """P3 item 23: with serving_parity the training vector IS the live vector (no skew)."""
+    txns, accts, t0 = _two_txn_fixture()
+    offline = build_offline_payer_feature_dataset(txns, accts, serving_parity=True)
+    off_row = offline.iloc[1].to_dict()
+
+    fs1 = asyncio.run(_served_fs1(t0))
+    # Exactly the arguments the backend adapter (Part1PayerModelAdapter) passes at serving time.
+    served = compute_online_payer_features_from_fs1(
+        fs1=fs1,
+        amount_paise=250_000,
+        event_ts=t0 + timedelta(minutes=20),
+        session=SessionSignals(),
+    )
+    off_vec = feature_dict_to_vector(off_row)
+    on_vec = feature_dict_to_vector(served)
+    mismatched = [
+        name
+        for name, a, b in zip(PAYER_MODEL_NUMERIC_FEATURES, off_vec[0], on_vec[0], strict=True)
+        if not (np.isnan(a) and np.isnan(b)) and a != pytest.approx(b)
+    ]
+    assert mismatched == []
+
+
+def test_full_history_mode_differs_from_serving_on_known_gap_features() -> None:
+    """Documents what serving_parity removes: these signals exist offline but not on the live path."""
+    txns, accts, _ = _two_txn_fixture()
+    full = build_offline_payer_feature_dataset(txns, accts).iloc[1]
+    parity = build_offline_payer_feature_dataset(txns, accts, serving_parity=True).iloc[1]
+    assert full["time_since_prev_txn_seconds"] == pytest.approx(1200.0)
+    assert pd.isna(parity["time_since_prev_txn_seconds"])
+    # The declared monthly credit is not part of fs-1, so serving sees no declared profile
+    # and the ratio falls back to its neutral value instead of 250_000 / 5_000_000.
+    assert full["amount_to_declared_profile_ratio"] == pytest.approx(250_000 / 5_000_000)
+    assert parity["amount_to_declared_profile_ratio"] == pytest.approx(0.0)

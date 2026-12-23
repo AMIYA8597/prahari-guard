@@ -29,6 +29,7 @@ import {
   type HoldOut,
 } from "@/types/api/contracts";
 import { z } from "zod";
+import { apiPath } from "@/lib/api/path";
 
 export default function HoldDetailPage() {
   const params = useParams<{ holdId: string }>();
@@ -55,14 +56,14 @@ export default function HoldDetailPage() {
   const holdQ = useQuery({
     queryKey: queryKeys.hold(holdId),
     enabled: canRead,
-    queryFn: () => apiClient.get<HoldOut>(`/v1/holds/${holdId}`, { schema: HoldOutSchema }),
+    queryFn: () => apiClient.get<HoldOut>(apiPath`/v1/holds/${holdId}`, { schema: HoldOutSchema }),
   });
 
   const timelineQ = useQuery({
     queryKey: queryKeys.holdTimeline(holdId),
     enabled: canRead,
     queryFn: () =>
-      apiClient.get<HoldEventOut[]>(`/v1/holds/${holdId}/timeline`, {
+      apiClient.get<HoldEventOut[]>(apiPath`/v1/holds/${holdId}/timeline`, {
         schema: z.array(HoldEventOutSchema),
       }),
   });
@@ -79,24 +80,24 @@ export default function HoldDetailPage() {
     mutationFn: async (remarks: string) => {
       if (!hold || !dialogMode) throw new Error("Hold unavailable");
       if (dialogMode === "approve") {
-        return apiClient.post<HoldOut>(`/v1/holds/${holdId}:approve`, { version: hold.version }, { schema: HoldOutSchema });
+        return apiClient.post<HoldOut>(apiPath`/v1/holds/${holdId}:approve`, { version: hold.version }, { schema: HoldOutSchema });
       }
       if (dialogMode === "second-approve") {
         return apiClient.post<HoldOut>(
-          `/v1/holds/${holdId}:second-approve`,
+          apiPath`/v1/holds/${holdId}:second-approve`,
           { version: hold.version },
           { schema: HoldOutSchema },
         );
       }
       if (dialogMode === "reject") {
         return apiClient.post<HoldOut>(
-          `/v1/holds/${holdId}:reject`,
+          apiPath`/v1/holds/${holdId}:reject`,
           { reason: remarks, version: hold.version },
           { schema: HoldOutSchema },
         );
       }
       return apiClient.post<HoldOut>(
-        `/v1/holds/${holdId}:decide`,
+        apiPath`/v1/holds/${holdId}:decide`,
         {
           decision: decideChoice,
           reason: remarks,
@@ -117,7 +118,7 @@ export default function HoldDetailPage() {
 
   const explanationMut = useMutation({
     mutationFn: () =>
-      apiClient.post(`/v1/holds/${holdId}/explanations`, {
+      apiClient.post(apiPath`/v1/holds/${holdId}/explanations`, {
         channel: expChannel,
         text: expText,
         document_refs: [],
@@ -130,7 +131,7 @@ export default function HoldDetailPage() {
 
   const leaMut = useMutation({
     mutationFn: () =>
-      apiClient.post(`/v1/holds/${holdId}/lea-instructions`, {
+      apiClient.post(apiPath`/v1/holds/${holdId}/lea-instructions`, {
         authority: leaAuthority,
         reference_no: leaRef,
         instruction: leaInstr,

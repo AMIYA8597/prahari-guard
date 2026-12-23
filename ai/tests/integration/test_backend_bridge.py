@@ -32,9 +32,9 @@ def test_portable_artifact_loader_remaps_moved_container_paths(tmp_path: Path) -
     mule_data = json.loads(src_mule.read_text(encoding="utf-8"))
     mule_data["artifact_path"] = "/app/old_build/models/mule-hybrid-v1.xgb.json"
     if mule_data.get("calibration"):
-        mule_data["calibration"]["calibrator_artifact_path"] = (
-            "/app/old_build/calibrators/A5_mule_xgb_plus_graphsage_calibrator.json"
-        )
+        # Remap whichever calibrator the selected hybrid variant uses (selection is data-driven).
+        cal_name = Path(mule_data["calibration"]["calibrator_artifact_path"]).name
+        mule_data["calibration"]["calibrator_artifact_path"] = f"/app/old_build/calibrators/{cal_name}"
     moved_mule = tmp_path / "moved-mule.manifest.json"
     moved_mule.write_text(json.dumps(mule_data), encoding="utf-8")
 

@@ -25,6 +25,7 @@ import {
   type ClusterSummaryOut,
   type ClustersListOut,
 } from "@/types/api/contracts";
+import { apiPath } from "@/lib/api/path";
 
 export default function ConsortiumPage() {
   const { me, apiClient } = useAuth();
@@ -51,7 +52,7 @@ export default function ConsortiumPage() {
     queryKey: queryKeys.consortiumCluster(selectedClusterId ?? "none"),
     enabled: Boolean(selectedClusterId && canOperate),
     queryFn: () =>
-      apiClient.get<ClusterDetailOut>(`/v1/consortium/clusters/${selectedClusterId}`, {
+      apiClient.get<ClusterDetailOut>(apiPath`/v1/consortium/clusters/${selectedClusterId}`, {
         schema: ClusterDetailOutSchema,
       }),
   });

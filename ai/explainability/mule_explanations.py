@@ -80,9 +80,10 @@ class MuleShapExplainer:
         out: list[ReasonContributionItem] = []
         seen: set[str] = set()
         for fname, sval in pairs:
-            if fname.startswith("emb_") or fname.startswith("gat_emb_"):
+            if fname.startswith(("emb_", "gat_emb_", "gnn_")):
+                # gnn_*_score: out-of-fold GraphSAGE/GAT score stacked by the hybrid model.
                 code = "GRAPH_EMBEDDING_PATTERN"
-                txt = "Graph neighbourhood embedding pattern contributed to account risk score."
+                txt = "Graph neighbourhood model (GNN) pattern contributed to account risk score."
             else:
                 code, txt = MULE_REASON_MAP.get(
                     fname,

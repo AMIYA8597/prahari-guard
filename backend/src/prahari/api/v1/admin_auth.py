@@ -205,6 +205,7 @@ async def revoke_api_client(
             tenant_id=principal.tenant_id,
             client_id=client_id,
             revoked_at=clock.now(),
+            revoked_by=principal.principal_id,
         )
         if revoked is None:
             msg = "API client not found"
@@ -274,6 +275,7 @@ async def upsert_membership(
                 display_name=payload.display_name,
                 active=payload.active,
                 created_at=clock.now(),
+                changed_by=principal.principal_id,
             )
         )
         dto = MembershipResponse(

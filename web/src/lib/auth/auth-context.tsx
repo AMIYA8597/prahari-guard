@@ -12,8 +12,9 @@ import {
   type ReactNode,
 } from "react";
 import { PrahariApiClient } from "@/lib/api/client";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import { MeResponseSchema, type MeResponse } from "@/types/api/contracts";
+import { supabaseAuth } from "@/lib/auth/supabase-actions";
+import { isSupabaseConfigured } from "@/lib/supabase/client";
+import type { MeResponse } from "@/types/api/contracts";
 
 interface AuthContextValue {
   me: MeResponse | null;
@@ -69,24 +70,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     setError(null);
     try {
-      const supabase = createSupabaseBrowserClient();
-      if (supabase) {
-        const { data } = await supabase.auth.getSession();
-        if (data.session?.access_token) {
-          const tok = data.session.access_token;
-          setAccessToken(tok);
-          const tempClient = new PrahariApiClient({
-            getToken: () => tok,
-            getTenantCode: () => tenantCode,
-          });
-          const profile = await tempClient.get<MeResponse>("/v1/me", { schema: MeResponseSchema });
-          setMe(profile);
-          setTenantCode(profile.tenant_code);
-          setLoading(false);
-          return;
-        }
-      }
-
+      // Both sign-in modes end in server-only HttpOnly cookies (operator JWT or Supabase session);
+      // the BFF verifies them with the backend and returns the profile, never the token.
       const cookieRes = await fetch("/api/auth/session", { cache: "no-store" });
       if (cookieRes.ok) {
         const json = (await cookieRes.json()) as {
@@ -114,26 +99,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [tenantCode]);
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => {
       void hydrate();
     }, 0);
-    const supabase = createSupabaseBrowserClient();
-    if (!supabase) return () => clearTimeout(t);
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session) {
-        setAccessToken(null);
-        setMe(null);
-      } else {
-        setAccessToken(session.access_token);
-      }
-    });
-    return () => {
-      clearTimeout(t);
-      sub.subscription.unsubscribe();
-    };
+    return () => clearTimeout(t);
   }, [hydrate]);
 
   const establishCookieSession = useCallback(
@@ -164,18 +136,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (nextTenantCode: string) => {
       const upper = nextTenantCode.trim().toUpperCase();
       if (!upper) return;
-      const supabase = createSupabaseBrowserClient();
-      if (supabase && accessToken) {
-        const tempClient = new PrahariApiClient({
-          getToken: () => accessToken,
-          getTenantCode: () => upper,
-        });
-        const profile = await tempClient.get<MeResponse>("/v1/me", { schema: MeResponseSchema });
-        setTenantCode(profile.tenant_code);
-        setMe(profile);
-        queryClient.clear();
-        return;
-      }
 
       const res = await fetch("/api/auth/session", {
         method: "PATCH",
@@ -190,13 +150,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMe(json.me);
       queryClient.clear();
     },
-    [accessToken, queryClient],
+    [queryClient],
   );
 
   const signOut = useCallback(async () => {
-    const supabase = createSupabaseBrowserClient();
-    if (supabase) {
-      await supabase.auth.signOut();
+    if (isSupabaseConfigured()) {
+      // Clears the HttpOnly Supabase session cookies server-side.
+      await supabaseAuth({ action: "signout" }).catch(() => undefined);
     }
     await fetch("/api/auth/session", { method: "DELETE" });
     setUseCookieProxy(false);

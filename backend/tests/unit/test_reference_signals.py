@@ -299,16 +299,15 @@ async def test_postgres_read_reference_signals_skips_velocity_and_welford_scans(
                 ]
             ),  # payee account
             _FakeResult([SimpleNamespace(score=0.4)]),  # mule score
-            _FakeResult([SimpleNamespace(risk_level="SUSPECT")]),  # consortium
-            _FakeResult([SimpleNamespace(level="MEDIUM", expires_at=None)]),  # mobile risk
-            _FakeResult([]),  # revoked mobiles
+            # One SECURITY DEFINER consortium_lookup returns all three hub-scoped signals.
+            _FakeResult([SimpleNamespace(risk_level="SUSPECT", mobile_risk_level="MEDIUM", revoked=False)]),
         ]
     )
     store = PostgresFeatureStore(_Engine(conn))  # type: ignore[arg-type]  # stub engine
 
     ref = await store.read_reference_signals(q)
 
-    assert conn.executed == 10
+    assert conn.executed == 8  # tenant ctx, liquidity, median, edge, account, mule, lookup
     assert ref == ReferenceSignals(
         liquidity_event_72h=True,
         payer_median_daily_outflow_30d_paise=90_000,
@@ -337,6 +336,9 @@ def test_build_feature_store_wires_postgres_reference_reader_with_redis(
     assert isinstance(store._reference, PostgresFeatureStore)
     assert isinstance(store._fallback, PostgresFeatureStore) is expects_fallback
     assert store._reference_timeout_seconds == pytest.approx(0.07)
+    # Mule features always come from Postgres, even in redis-only mode (no invented zeros).
+    mule_target = store._fallback or store._reference
+    assert isinstance(mule_target, PostgresFeatureStore)
 
 
 def _decision_row(tenant_id: Any, decision_id: Any, payer_id: Any, state: PaymentState) -> SimpleNamespace:

@@ -187,39 +187,77 @@ jobs:
           test -n "$(docker image inspect --format '{{.Config.Healthcheck.Test}}' prahari-web:ci)"
           docker run --rm prahari-web:ci sh -c 'test "$(id -un)" = "nextjs" && test -f /app/server.js'
 
+      - name: Build and verify opt-in AI backend image (ONNX bridge + LangGraph investigator)
+        run: |
+          docker build -f docker/backend-ai.Dockerfile -t prahari-backend:ai .
+          test "$(docker image inspect --format '{{.Config.User}}' prahari-backend:ai)" = "prahari"
+          docker run --rm -i --workdir /tmp prahari-backend:ai python - <<'PY'
+          from prahari.adapters.models.ai_bridge import AiModelUnavailableError, AiPayerModelBridge
+          from prahari.core.ai_runtime import locate_ai_package
+
+          root = locate_ai_package()
+          assert root is not None and str(root) == "/app/ai", root
+          import ai.inference.provider  # noqa: F401  (onnxruntime, lightgbm, shap import cleanly)
+          import ai.investigator as inv
+
+          registry = inv.InvestigatorToolRegistry()  # indexes the policy RAG corpus
+          from ai.rag.ingestion import load_prahari_policy_corpus
+
+          docs = load_prahari_policy_corpus()
+          assert len(docs) >= 5, len(docs)
+          # Model binaries are not in git, so CI images have none: dev falls back with a reason,
+          # strict (prod) refuses to start rather than silently serving the baseline.
+          lenient = AiPayerModelBridge()
+          assert lenient.is_onnx_active is False and lenient.unavailable_reason, lenient.unavailable_reason
+          try:
+              AiPayerModelBridge(require_approved=True, strict=True)
+          except AiModelUnavailableError as exc:
+              print("strict refusal:", exc)
+          else:
+              raise SystemExit("strict bridge must refuse without verified artifacts")
+          print("ai image ok:", root, len(docs), "corpus docs;", lenient.unavailable_reason)
+          PY
+
       - name: Boot Postgres & Redis containers and apply standalone migrations
         env:
           CI_PG_ADMIN: postgres  # pragma: allowlist secret
         run: |
           docker compose --profile app up -d postgres redis
+          pg_ok=0
           for i in $(seq 1 30); do
             if docker exec prahari-postgres pg_isready -U postgres -d postgres >/dev/null 2>&1; then
+              pg_ok=1
               break
             fi
             sleep 1
           done
+          test "$pg_ok" -eq 1
           uv --directory backend sync --frozen
-          uv --directory backend run python - <<'PY'
+          # --project keeps the working directory at the repo root, so the paths below resolve.
+          uv --project backend run python - <<'PY'
           import pathlib, secrets, subprocess
           keys_out = subprocess.check_output(["python", "scripts/gen_keys.py"], cwd="backend", text=True)
           vals = dict(line.split("=", 1) for line in keys_out.strip().splitlines() if "=" in line)
-          jwt_sig = secrets.token_urlsafe(32)
           api_pw = vals["PRAHARI_API_DB_PASSWORD"]
           wrk_pw = vals["PRAHARI_WORKER_DB_PASSWORD"]
-          lines = [
-              "ENV=test",
-              "LOG_LEVEL=INFO",
-              "PUBLIC_BASE_URL=http://127.0.0.1:8000",
-              "CORS_ALLOWED_ORIGINS=http://127.0.0.1:3000,http://localhost:3000",
-              "REDIS_URL=redis://redis:6379/0",
-              "FEATURE_STORE_IMPL=resilient",
-              "SUPABASE_URL=http://127.0.0.1:54321",
-              f"SUPABASE_JWT_SECRET={jwt_sig}",
-              f"DATABASE_URL=postgresql+asyncpg://prahari_api:{api_pw}@postgres:5432/postgres",
-              f"WORKER_DATABASE_URL=postgresql+asyncpg://prahari_worker:{wrk_pw}@postgres:5432/postgres",
-              keys_out.strip(),
-          ]
-          pathlib.Path("backend/.env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          env = {
+              "ENV": "test",
+              "LOG_LEVEL": "INFO",
+              "PUBLIC_BASE_URL": "http://127.0.0.1:8000",
+              "CORS_ALLOWED_ORIGINS": "http://127.0.0.1:3000,http://localhost:3000",
+              "REDIS_URL": "redis://redis:6379/0",
+              "FEATURE_STORE_IMPL": "resilient",
+              "SUPABASE_URL": "http://127.0.0.1:54321",
+              "SUPABASE_JWT_SECRET": secrets.token_urlsafe(32),
+              "DATABASE_URL": f"postgresql+asyncpg://prahari_api:{api_pw}@postgres:5432/postgres",
+              "WORKER_DATABASE_URL": f"postgresql+asyncpg://prahari_worker:{wrk_pw}@postgres:5432/postgres",
+              **vals,
+          }
+          # Single-quote every value: JSON keyrings keep their double quotes under both
+          # `source` and the Compose env_file parser.
+          assert not any("'" in v for v in env.values())
+          body = "".join(f"{k}='{v}'\n" for k, v in env.items())
+          pathlib.Path("backend/.env").write_text(body, encoding="utf-8")
           PY
           set -a && source backend/.env && set +a
           export TEST_DATABASE_URL="postgresql+asyncpg://${CI_PG_ADMIN}:${CI_PG_ADMIN}@127.0.0.1:54322/postgres"
@@ -258,6 +296,21 @@ jobs:
           docker compose --profile app ps --status running --services | grep -qx api
           docker compose --profile app ps --status running --services | grep -qx worker
           docker compose --profile app ps --status running --services | grep -qx web
+
+      - name: Verify worker restart safety and Postgres persistence across restart
+        run: |
+          docker compose --profile app restart postgres redis api worker
+          ready=0
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8000/health/ready >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" -eq 1
+          docker exec prahari-postgres psql -U postgres -d postgres -tAc "SELECT count(*) FROM prahari.tenants" | grep -Eq '^[1-9][0-9]*$'
+          docker compose --profile app ps --status running --services | grep -qx worker
 
       - name: Tear down compose stack
         if: always()
@@ -315,6 +368,7 @@ jobs:
           REDIS_URL: redis://127.0.0.1:6379/0
           TEST_REDIS_URL: redis://127.0.0.1:6379/0
           PRAHARI_REQUIRE_LIVE_REDIS: "1"
+          PRAHARI_REQUIRE_LIVE_DB: "1"
         run: uv run pytest -m "integration or api or redis or e2e" -v
 
       - name: Run live ClamAV clamd integration suite
@@ -348,7 +402,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
       postgres:
-        image: postgres:16-alpine
+        image: postgres:17-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: ci_pg_password  # pragma: allowlist secret
@@ -381,23 +435,27 @@ jobs:
 
       - name: Start API server for ZAP DAST baseline
         run: |
-          uv --directory backend run python - <<'PY'
+          # --project keeps the working directory at the repo root, so cwd="backend" resolves.
+          uv --project backend run python - <<'PY'
           import pathlib, secrets, subprocess
           keys_out = subprocess.check_output(["python", "scripts/gen_keys.py"], cwd="backend", text=True)
-          jwt_sig = secrets.token_urlsafe(32)
+          vals = dict(line.split("=", 1) for line in keys_out.strip().splitlines() if "=" in line)
           api_pw = "ci_only_api_password"
           wrk_pw = "ci_only_worker_password"
-          lines = [
-              "ENV=test",
-              "PUBLIC_BASE_URL=http://127.0.0.1:8000",
-              f"DATABASE_URL=postgresql+asyncpg://prahari_api:{api_pw}@127.0.0.1:54322/postgres",
-              f"WORKER_DATABASE_URL=postgresql+asyncpg://prahari_worker:{wrk_pw}@127.0.0.1:54322/postgres",
-              "REDIS_URL=redis://127.0.0.1:6379/0",
-              "SUPABASE_URL=http://127.0.0.1:54321",
-              f"SUPABASE_JWT_SECRET={jwt_sig}",
-              keys_out.strip(),
-          ]
-          pathlib.Path("/tmp/prahari-dast.env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          env = {
+              "ENV": "test",
+              "PUBLIC_BASE_URL": "http://127.0.0.1:8000",
+              "DATABASE_URL": f"postgresql+asyncpg://prahari_api:{api_pw}@127.0.0.1:54322/postgres",
+              "WORKER_DATABASE_URL": f"postgresql+asyncpg://prahari_worker:{wrk_pw}@127.0.0.1:54322/postgres",
+              "REDIS_URL": "redis://127.0.0.1:6379/0",
+              "SUPABASE_URL": "http://127.0.0.1:54321",
+              "SUPABASE_JWT_SECRET": secrets.token_urlsafe(32),
+              **vals,
+          }
+          # Single-quote values so `source` keeps the JSON keyrings' double quotes intact.
+          assert not any("'" in v for v in env.values())
+          body = "".join(f"{k}='{v}'\n" for k, v in env.items())
+          pathlib.Path("/tmp/prahari-dast.env").write_text(body, encoding="utf-8")
           PY
           set -a && source /tmp/prahari-dast.env && set +a
           uv --directory backend run uvicorn prahari.main:create_app --factory --host 127.0.0.1 --port 8000 --no-server-header >/tmp/api.log 2>&1 &

@@ -16,6 +16,7 @@ import { shortId } from "@/lib/formatters/identifiers";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions/rbac";
 import { queryKeys } from "@/lib/query/query-keys";
 import { AccountNeighbourhoodOutSchema, type AccountNeighbourhoodOut } from "@/types/api/contracts";
+import { apiPath } from "@/lib/api/path";
 
 const GraphExplorerWorkspace = dynamic(
   () => import("@/components/graph/GraphExplorerWorkspace").then((m) => m.GraphExplorerWorkspace),
@@ -34,7 +35,7 @@ export default function GraphAccountPage() {
     queryKey: queryKeys.graphNeighbourhood(accountId, hops, null),
     enabled: canGraph,
     queryFn: () =>
-      apiClient.get<AccountNeighbourhoodOut>(`/v1/graph/accounts/${accountId}/neighbourhood`, {
+      apiClient.get<AccountNeighbourhoodOut>(apiPath`/v1/graph/accounts/${accountId}/neighbourhood`, {
         query: { hops },
         schema: AccountNeighbourhoodOutSchema,
       }),
@@ -82,7 +83,7 @@ export default function GraphAccountPage() {
         <GraphExplorerWorkspace
           initialData={graphQ.data}
           onExpandNode={(targetAccountId) =>
-            apiClient.get<AccountNeighbourhoodOut>(`/v1/graph/accounts/${targetAccountId}/neighbourhood`, {
+            apiClient.get<AccountNeighbourhoodOut>(apiPath`/v1/graph/accounts/${targetAccountId}/neighbourhood`, {
               query: { hops: 1 },
               schema: AccountNeighbourhoodOutSchema,
             })

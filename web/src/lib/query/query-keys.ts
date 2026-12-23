@@ -31,6 +31,7 @@ export const queryKeys = {
   policies: () => ["admin-policies"] as const,
   models: () => ["admin-models"] as const,
   memberships: () => ["admin-memberships"] as const,
+  adminTenants: () => ["admin-tenants"] as const,
   apiClients: () => ["admin-api-clients"] as const,
   audit: (params: Record<string, unknown>) => ["audit", params] as const,
 };

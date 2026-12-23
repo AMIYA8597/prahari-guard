@@ -25,19 +25,35 @@
 
 1. **Snapshot Cutoff (`cutoff_ts`):** Every graph build accepts a mandatory `cutoff_ts`. All transactions and relationship edges with `timestamp > cutoff_ts` are strictly excluded (`assert max_edge_ts <= cutoff_ts`).
 2. **Label Separation:** Training node labels are only used on training split nodes; validation/test node labels are never visible in 1-hop/2-hop suspicious-neighbour features or message-passing targets.
-3. **Graph Manifest:** Every built graph stores `graph_version`, `dataset_version`, `cutoff_ts`, node/edge counts per type, feature schema version, and SHA-256 checksum.
+3. **One graph per split (2026-12-13 retrain):** the hybrid pipeline builds a separate
+   `HeteroData` at each split cutoff (train 0.65·T, val 0.80·T, cal 0.90·T, test T). GraphSAGE/GAT
+   are trained only on the *train-cutoff* graph, for a fixed number of epochs and without reading
+   val labels. Previously a single full-horizon graph was used, so edges after the train cutoff
+   shaped the encoders.
+4. **Out-of-fold stacking:** the hybrid XGBoost now stacks a single GNN *score*
+   (`gnn_sage_score` / `gnn_gat_score`) instead of 32 embedding dimensions. Train rows receive
+   out-of-fold scores (stratified K-fold over train accounts, K ≤ 5). Val/cal/test rows are scored
+   by the full-train encoder on their own cutoff graph. Embedding axes are not comparable across
+   fold models, which is why a scalar score is stacked. Embeddings are still extracted, with
+   provenance, from the full-train encoder.
+5. **Graph statistics:** neighbour status counts read every account's status but only where
+   `observed_at <= cutoff`, so neighbours outside the split are no longer silently missing.
+   Neighbour truncation sorts before taking the first 50 (no `PYTHONHASHSEED` dependence).
+6. **Graph Manifest:** Every built graph stores `graph_version`, `dataset_version`, `cutoff_ts`, node/edge counts per type, feature schema version, and SHA-256 checksum.
 
 ---
 
 ## 3. Graph Neural Network Models
 
 ### 3.1 Heterogeneous GraphSAGE (`HeteroGraphSAGE`)
-- **Architecture:** `to_hetero` / `HeteroConv` over `SAGEConv` layers (2 layers, mean/max aggregation, ReLU/GELU, LayerNorm, dropout) mapping heterogeneous node types into a shared `64`-dim embedding space.
+- **Architecture:** `HeteroConv` over `SAGEConv` layers (2 layers, `mean` aggregation, dropout 0.2): 64 hidden channels, then a 32-dim output embedding per node type (`ai/config/graph_model.yaml`, `ai/models/graph/graphsage.py`).
 - **Training Objective:** Supervised binary cross-entropy (with `pos_weight` for class imbalance) on `ACCOUNT` training nodes, plus optional self-supervised link-prediction regularization on `TRANSFERRED_TO` edges.
 - **Sampling:** Bounded neighbour fanout (`[15, 10]`) to keep CPU memory and runtime deterministic.
 
 ### 3.2 Heterogeneous GAT (`HeteroGAT`)
-- **Architecture:** `HeteroConv` with `GATv2Conv` / `GATConv` (4 attention heads, `add_self_loops=False` for bipartite edge types, edge-attribute projection where applicable, attention dropout).
+- **Architecture:** per-node-type input projection, then `HeteroConv` with `GATConv` (layer 1: 4 heads concatenated + LayerNorm; layer 2: 1 head, 32-dim output), `add_self_loops=False`, attention dropout. Edge attributes are not used (`ai/models/graph/gat.py`).
+- **Selection:** the A3–A6 variant is chosen on **validation** PR-AUC (ties: lower calibrated val
+  Brier, then fewer features). Test is scored once per variant, after selection, for reporting only.
 - **Comparison Protocol:** Trained and evaluated on the **exact same** `HeteroData` snapshots, temporal cutoffs, and node splits as GraphSAGE, logging wall-clock training time, embedding extraction time, peak RSS memory, and downstream XGBoost hybrid PR-AUC.
 
 ### 3.3 Embedding Extraction & Versioning

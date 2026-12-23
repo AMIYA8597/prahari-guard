@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -28,7 +28,7 @@ from prahari.domain.evidence import (
     assert_download_allowed,
     validate_evidence_upload,
 )
-from prahari.ports.auth import IdempotencyAcquireCmd
+from prahari.ports.auth import IdempotencyAcquireCmd, IdempotencyKeyRef
 from prahari.ports.cases import CaseActor, CreateCaseCmd
 from prahari.ports.evidence import EvidenceAuditActor, EvidenceFileRecord, EvidenceScanUpdate
 from prahari.ports.holds import ApproveHoldCmd, HoldActor, ProposeHoldCmd
@@ -61,6 +61,8 @@ async def test_case_and_hold_concurrent_optimistic_lock_conflicts() -> None:
     u1, u2, u3 = uuid4(), uuid4(), uuid4()
 
     cases_repo = InMemoryCasesRepository()
+    cases_repo.register_member(tid, u2)
+    cases_repo.register_member(tid, u3)
     actor = CaseActor(tenant_id=tid, actor_type=ActorType.USER, actor_id=str(u1), user_id=u1)
     acct_id = uuid4()
     created_case = await cases_repo.create_case(
@@ -159,7 +161,7 @@ async def test_idempotency_conflict_worker_claim_and_evidence_quarantine_transit
             path="/v1/cases",
             request_hash=b"hash-a",
             now=now,
-            expires_at=now,
+            expires_at=now + timedelta(hours=24),
         )
     )
     assert acq1.outcome == "ACQUIRED"
@@ -172,15 +174,13 @@ async def test_idempotency_conflict_worker_claim_and_evidence_quarantine_transit
             path="/v1/cases",
             request_hash=b"hash-b",
             now=now,
-            expires_at=now,
+            expires_at=now + timedelta(hours=24),
         )
     )
     assert acq_conflict.outcome == "CONFLICT"
 
     await idem.complete(
-        tenant_id=tid,
-        principal_id="u1",
-        key="idem-k1",
+        IdempotencyKeyRef(tid, "u1", "idem-k1", b"hash-a"),
         response_status=201,
         response_body={"id": "case-1"},
     )
@@ -193,7 +193,7 @@ async def test_idempotency_conflict_worker_claim_and_evidence_quarantine_transit
             path="/v1/cases",
             request_hash=b"hash-a",
             now=now,
-            expires_at=now,
+            expires_at=now + timedelta(hours=24),
         )
     )
     assert acq_replay.outcome == "REPLAY"
@@ -221,8 +221,8 @@ async def test_idempotency_conflict_worker_claim_and_evidence_quarantine_transit
 
     await q.mark_job_failed(
         job_id=job_id,
+        worker_id="w1",
         next_run_at=now,
-        terminal_dead=False,
         error="transient",
         now=now,
     )
@@ -230,8 +230,8 @@ async def test_idempotency_conflict_worker_claim_and_evidence_quarantine_transit
     assert len(claimed_retry) == 1
     await q.mark_job_failed(
         job_id=job_id,
+        worker_id="w2",
         next_run_at=None,
-        terminal_dead=True,
         error="permanent",
         now=now,
     )

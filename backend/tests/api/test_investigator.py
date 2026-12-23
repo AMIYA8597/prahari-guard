@@ -24,7 +24,7 @@ from prahari.domain.enums import ActorType, DraftKind, HoldState, Language, Role
 from prahari.domain.investigator import DraftClaim
 from prahari.main import create_app
 from prahari.ports.investigator import CreateDraftCmd, InvestigatorActor
-from tests.conftest import make_test_settings
+from tests.conftest import make_test_keyring, make_test_settings
 from tests.factories.auth_fakes import FakeAuthRepository, FakeIdempotencyStore, FakeNonceStore
 from tests.factories.investigator_fakes import InMemoryInvestigatorRepository
 
@@ -321,7 +321,8 @@ async def test_postgres_investigator_repo_with_stub_engine() -> None:
                 _Res([]),
                 _Res([]),
             ]
-        )
+        ),
+        keyring=make_test_keyring(),
     )
     bun = await repo.get_evidence_bundle(tenant_id=tid, case_id=cid, now=now)
     assert bun is not None

@@ -484,7 +484,9 @@ case_notes = Table(
     Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False),
     Column("case_id", UUID(as_uuid=True), ForeignKey("cases.id"), nullable=False),
     Column("author_user_id", UUID(as_uuid=True), nullable=False),
-    Column("body", Text, nullable=False),
+    # Legacy plaintext; NULL once `prahari encrypt-case-notes` has run. New writes use body_enc.
+    Column("body", Text, nullable=True),
+    Column("body_enc", LargeBinary, nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
 

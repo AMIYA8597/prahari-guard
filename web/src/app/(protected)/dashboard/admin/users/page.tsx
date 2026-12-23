@@ -24,6 +24,7 @@ import {
   type MembershipResponse,
 } from "@/types/api/contracts";
 import { z } from "zod";
+import { apiPath } from "@/lib/api/path";
 
 export default function AdminUsersPage() {
   const queryClient = useQueryClient();
@@ -104,7 +105,7 @@ export default function AdminUsersPage() {
   });
 
   const revokeClientMut = useMutation({
-    mutationFn: (id: string) => apiClient.post(`/v1/admin/api-clients/${id}:revoke`, {}),
+    mutationFn: (id: string) => apiClient.post(apiPath`/v1/admin/api-clients/${id}:revoke`, {}),
     onSuccess: async () => {
       setRevokeTarget(null);
       setRevokeError(null);
@@ -114,7 +115,7 @@ export default function AdminUsersPage() {
   });
 
   const revokeSessionsMut = useMutation({
-    mutationFn: (uid: string) => apiClient.post(`/v1/admin/users/${uid}:revoke-sessions`, {}),
+    mutationFn: (uid: string) => apiClient.post(apiPath`/v1/admin/users/${uid}:revoke-sessions`, {}),
     onSuccess: () => {
       const targetName = revokeSessionTarget?.display_name ?? "user";
       setRevokeSessionTarget(null);

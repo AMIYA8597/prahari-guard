@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -13,8 +13,8 @@ from pydantic import SecretStr
 from typer.testing import CliRunner
 
 from prahari.adapters.auth.rate_limit import InMemoryGcraRateLimiter
+from prahari.adapters.db.retention import retention_policy_from_settings, run_archive_dry_run
 from prahari.api.security import JwksVerifier
-from prahari.application.retention import run_archive_dry_run
 from prahari.cli.app import app as cli_app
 from prahari.core.clock import MutableClock
 from prahari.domain.enums import Role, TenantKind
@@ -106,21 +106,32 @@ def test_cli_scenario_and_replay_commands() -> None:
     rep = runner.invoke(cli_app, ["replay", "--events", "5", "--rate", "1000"])
     assert rep.exit_code == 0
     assert "replayed_events=5" in rep.stdout
+    # Measured, not assumed: 5 runs round-robin over 3 scenarios, all of which pass.
+    assert "passed=5 failed=0" in rep.stdout
+    assert "'digital_arrest': 2, 'mule_ring': 2, 'kirana_fp_guard': 1" in rep.stdout
 
 
-async def test_retention_archive_dry_run_stub() -> None:
-    """Exercise retention dry-run policy inspection with deterministic stub engine."""
+async def test_retention_dry_run_uses_the_purge_windows_and_predicates() -> None:
+    """The dry run must count exactly what PostgresRetentionPurger.purge would delete.
 
-    class _ScalarRes:
-        def __init__(self, val: int) -> None:
-            self._v = val
+    Previously the report used its own 30/7/1-day windows and counted only SUCCEEDED jobs by
+    `created_at`, so it disagreed with the purge (7 d outbox, 14 d SUCCEEDED+DEAD jobs by
+    `finished_at`, idempotency keys by `expires_at`) and skipped revoked tokens entirely.
+    """
+    tenant = UUID("00000000-0000-7000-8000-000000000001")
+    statements: list[str] = []
 
+    class _Res:
         def scalar_one(self) -> int:
-            return self._v
+            return 3
+
+        def scalars(self) -> list[UUID]:
+            return [tenant]
 
     class _Conn:
-        async def execute(self, *_a: Any, **_kw: Any) -> _ScalarRes:
-            return _ScalarRes(3)
+        async def execute(self, stmt: Any, *_a: Any, **_kw: Any) -> _Res:
+            statements.append(str(stmt.compile(compile_kwargs={"literal_binds": True})))
+            return _Res()
 
     class _Tx:
         async def __aenter__(self) -> _Conn:
@@ -129,9 +140,30 @@ async def test_retention_archive_dry_run_stub() -> None:
         async def __aexit__(self, *_a: Any) -> None:
             return None
 
+    settings = make_test_settings()
     eng: Any = SimpleNamespace(begin=_Tx)
-    rep = await run_archive_dry_run(eng, now=datetime(2026, 12, 5, 10, 0, tzinfo=UTC))
+    now = datetime(2026, 12, 13, 10, 0, tzinfo=UTC)
+    rep = await run_archive_dry_run(eng, now=now, policy=retention_policy_from_settings(settings))
+    cats = {c.category: c for c in rep.categories}
     assert rep.dry_run is True
-    assert len(rep.categories) == 6
-    assert rep.categories[0].retain_forever is True
-    assert rep.categories[0].eligible_count == 0
+    assert set(cats) == {
+        "audit_events",
+        "evidence_records",
+        "idempotency_keys",
+        "request_nonces",
+        "published_outbox",
+        "finished_jobs",
+        "revoked_tokens",
+    }
+    assert cats["audit_events"].retain_forever is True
+    assert cats["audit_events"].eligible_count == 0
+    assert cats["published_outbox"].cutoff == now - timedelta(days=settings.RETENTION_OUTBOX_DAYS)
+    assert cats["finished_jobs"].cutoff == now - timedelta(days=settings.RETENTION_JOBS_DAYS)
+    assert cats["request_nonces"].cutoff == now - timedelta(hours=settings.RETENTION_NONCE_HOURS)
+    assert cats["idempotency_keys"].eligible_count == 3  # counted per tenant, like the purge
+    sql = "\n".join(statements)
+    assert "prahari.jobs.status IN ('SUCCEEDED', 'DEAD')" in sql
+    assert "prahari.jobs.finished_at <" in sql
+    assert "prahari.idempotency_keys.expires_at <" in sql
+    assert "prahari.revoked_tokens.expires_at <" in sql
+    assert "created_at" not in sql

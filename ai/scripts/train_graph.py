@@ -16,6 +16,9 @@ def main() -> int:
         json.dumps(
             {
                 "best_model": res.best_model_name,
+                "selection_split": "val",
+                "leakage_checks_passed": res.best_manifest.leakage_checks_passed,
+                "leakage_report": res.best_manifest.leakage_report,
                 "ablations": res.ablations,
                 "graph_benchmarks": res.graph_benchmarks,
             },

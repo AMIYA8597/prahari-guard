@@ -387,3 +387,647 @@ Open issues / risks:
 - `payee_edges` has no history before this change. Until Redis or new executions warm it, known payees may still look first-time. The max-merge with Redis limits this.
 - The Redis `set_*_cache` helpers and the matching Lua fields are now unused on the scoring path, but they are left in place.
 - `FEATURE_STORE_IMPL=redis` without a Redis client still falls back to `InMemoryFeatureStore` (separate finding).
+
+## Phase B13 hardening report — CODEBASE_MAP §12 findings (P0–P4)
+Plan followed: yes. Deviations:
+- R28: encrypting `case_notes.body` would rewrite existing rows (`text` → `bytea`), so it is held for approval.
+- #11 and #28 are partly done (see open issues).
+- The default backend image stays lean; the AI runtime ships as an opt-in second image.
+
+Done (status for each finding is in `docs/CODEBASE_MAP.md` §12):
+- **P0 (#3–#9):**
+  - LEA holds expire.
+  - Each SOP breach is recorded once.
+  - `UNDER_REVIEW` payments are swept.
+  - Webhooks use a validated `WEBHOOK_ENDPOINTS_JSON` config; the payload can't pick the URL or secret.
+  - Idempotency keys are released when a handler fails, and an `IN_PROGRESS` lease expires.
+  - A model can't be registered directly as CHAMPION.
+  - Job execution is safe against doubles: per-job leases, `max_attempts` honoured, `locked_by` checks, idempotent traces.
+- **P1 (#10–#16):**
+  - The IP allowlist uses the real client IP.
+  - Web CSP uses a per-request nonce with no `'unsafe-inline'` scripts.
+  - Decrypt requires AAD; there is no default webhook secret; the KeyProvider is used everywhere.
+  - Case assignees must be members of the tenant.
+  - The LLM prompt is redacted.
+  - Unreviewed translations no longer reach customers.
+  - JWKS serves a stale cache on error.
+- **P2 (#17–#22):**
+  - Per-row savepoints, per-tenant isolation and fair shares in the sweepers.
+  - Windowed audit verification.
+  - Throttled retention purge, with migration `20261212120000` granting `prahari_worker` DELETE on the outbox.
+  - Consortium uses the latest signal per bank and coalesces aggregate jobs.
+  - RAG store and baseline model are cached.
+  - `sent_at` keeps the first successful delivery time.
+- **P3 (#23–#26):**
+  - `serving_parity` training: the offline builder runs the serving feature function on point-in-time fs-1 snapshots, and every model column is equality-tested.
+  - Artifact paths are relative to `ai/`.
+  - Opt-in `docker/backend-ai.Dockerfile`, built and smoke-tested in CI.
+  - With `ENV=prod` and the ONNX model, an unusable model stops startup.
+  - Registry: forward-only states, separation of duties, approval preserved, rollback re-gated, atomic writes.
+- **P4 (#27–#30):**
+  - Replay prints measured results.
+  - Dashboard `mode` is real, and the dashboard sits behind a `DashboardRepository` port (no SQL or fake internals in the router).
+  - Policy simulation replays stored facts.
+  - R14 input bounds.
+  - The ingest DTOs moved to `application/`.
+  - Lifecycle, auto-case and note audits.
+  - Holds, investigator and dashboard repository tests run as `prahari_api`/`prahari_worker`.
+
+Files created/changed (main):
+- backend `src/prahari/`:
+  - adapters/db/repositories: `{holds,workers,cases,payments,investigator,idempotency,trace,retention,dashboard}_repo.py`
+  - `adapters/models/ai_bridge.py`, `adapters/notify/{notices,webhook}.py`
+  - api: `security.py`, `schemas/{bounded,admin,cases,holds,ingest,investigator,trace}.py`, `v1/{cases,admin_*,customers,holds,ingest,investigator,deps_b6}.py`
+  - application: `{ingest/schemas,investigator/generator,payments/*,scenarios/runner}.py`
+  - core: `ai_runtime.py`
+  - domain: `{audit,consortium}.py`
+  - ports: `dashboard.py`
+  - workers: `{bootstrap,handlers/builtin}.py`
+  - `main.py`, `settings.py`
+- backend: `.env.example`
+- `supabase/migrations/20261212120000_worker_retention_purge.sql`
+- ai:
+  - `{reproducibility,inference/{loader,registry,fallback},investigator/{llm,tools},rag/ingestion,features/payer/builder,schemas/model_schema,models/*,calibration/calibrator,scripts/*}.py`
+  - manifests and reports, now with relative paths
+- web: `src/{proxy.ts,lib/security/csp.ts,app/layout.tsx}`, `next.config.ts`, `src/types/api/openapi.d.ts`
+- `docker/backend-ai.Dockerfile` (+ `.dockerignore`)
+- `.github/workflows/ci.yml`
+- docs: `{CODEBASE_MAP,configuration,system-design,api,FRONTEND_ARCHITECTURE,openapi.json,progress}`, plus `ai/README.md`
+
+Commands run and results:
+- backend:
+  - lint ok, format ok, mypy ok (157 files)
+  - `poe check`: unit + property, 319 passed
+  - integration (disposable local PG18, real `prahari_api`/`prahari_worker` roles): 37 passed, 2 skipped (both need `REDIS_URL`)
+  - coverage: overall 85.81%, domain 94.28%
+- ai: ruff ok, mypy ok (166 files), pytest 62 passed
+- web: `npm run check` 29 passed; regenerated OpenAPI types pass `tsc`
+- pre-commit: all files ok, plus the untracked new files run explicitly
+- `git diff --check` ok
+- `poe sec`: bandit clean. pip-audit reports 4 advisories for `orjson 3.13.0` (pre-existing at HEAD, no fixed version published).
+- Docker images were NOT built locally (Docker daemon not running); CI builds and smoke-tests all three.
+
+Key tests added:
+- backend:
+  - `test_sweeper_isolation`, `test_one_failing_hold_does_not_abort_the_sweep`
+  - `test_postgres_dashboard_counts_are_tenant_scoped_and_permission_filtered`, `test_least_privilege_roles`
+  - `test_p1_security`, `test_webhook_config`, `test_input_bounds`, `test_layering`
+  - `test_audit_verify_window`, `test_retention_purge_db`, `test_lifecycle_audit_db`
+  - `test_policy_simulation`, `test_consortium_coalesce`
+  - AI bridge strict-mode tests
+- ai: `test_portable_artifacts`, `test_registry_gates`, `test_serving_parity_training_features_equal_served_features_for_every_model_column`
+
+Behaviour changes with test updates (R3):
+- Prod with the ONNX model now refuses an unapproved manifest instead of silently falling back to YAML.
+- Registry deployment needs an APPROVED step by someone other than the trainer.
+- A bank's later RELEASED_GENUINE supersedes its own earlier MULE_CONFIRMED (consortium expectation changed from SUSPECT to CLEARED).
+- A CSV-formula reason code is now rejected with 422.
+- Fixtures encrypt account numbers with tenant AAD.
+
+Open issues / risks:
+- ~~`case_notes.body` plaintext~~: approved by Amiya and done (see the next report).
+- Supabase-mode web sessions still live in browser storage; moving them to httpOnly cookies is a follow-up (#11).
+- `payer-lgbm-v1` was trained before serving parity existed. Retrain it as a new version and approve it under the new registry gates; binaries stay untracked.
+- Other fake-engine API tests and the in-memory E2E still don't hit real SQL (#28 remainder).
+- The opt-in AI image adds about 1 GB of ML runtime; it is only for hosts that need ONNX or LangGraph.
+
+Interview notes:
+- Failure isolation in batch sweepers: per-row savepoints plus per-tenant transactions and fair budgets, so a poisoned row or a tenant backlog can't starve others.
+- Train/serve skew removed by construction: training calls the serving feature function on point-in-time snapshots, with an equality test over every model column.
+- Fail-closed ML governance: forward-only registry, separation of duties, re-gated rollback, and a prod API that refuses to start on an unverified model.
+
+Next: retrain the payer model with serving parity; httpOnly Supabase session; decide on case-note encryption.
+
+## Phase B13 hardening report — Case-note encryption at rest (R13)
+Plan followed: yes. Amiya approved the data-rewriting change (R28). The migration itself is additive; the rewrite happens in an explicit, audited CLI step.
+
+Done:
+- **Migration `20261212130000_case_notes_encrypted_body`:** adds `body_enc bytea`, makes `body` nullable, and adds the check `case_notes_body_exactly_one`. Nothing is dropped.
+- **Writes:** `PostgresCasesRepository` takes a required `keyring` and writes only `body_enc` (AES-256-GCM, kid-prefixed, AAD = tenant id), on case creation with an initial note and on `add_case_note`.
+- **Reads:** the case repo and the investigator evidence bundle decrypt through `adapters/db/case_note_crypto.py`. A legacy row that hasn't been backfilled yet is still read from `body`, and decryption failures raise.
+- **Backfill:** `prahari encrypt-case-notes [--tenant] [--dry-run]` (`application/key_rotation.encrypt_legacy_case_notes`) runs as the worker role in batches. Each row is round-trip verified before its plaintext is cleared. It is idempotent and writes one `crypto.case_notes_encrypted` audit entry per tenant with counts only.
+- **Key rotation:** `rotate-keys` now covers `case_notes.body_enc`.
+- **Wiring:** API dependencies, worker bootstrap and the `verify-audit` CLI pass the PII keyring.
+
+Files:
+- backend `src/prahari/`:
+  - adapters/db: `case_note_crypto.py`, `tables.py`, `repositories/{cases,investigator}_repo.py`
+  - `application/key_rotation.py`, `cli/app.py`
+  - `api/v1/{cases,investigator}.py`, `workers/bootstrap.py`
+- backend `tests/`: `conftest.py` (`make_test_keyring`), `integration/test_case_notes_encryption_db.py`, plus keyring arguments at existing repository construction sites
+- `supabase/migrations/20261212130000_case_notes_encrypted_body.sql`
+- `docs/{data-model,CODEBASE_MAP,progress}.md`, `docs/runbooks/{rotate-keys,deploy}.md`
+
+Commands run and results:
+- Migration applied to the disposable local PG18.
+- Integration: 40 passed, 2 skipped (Redis), including schema parity and the 3 new tests.
+- Local backfill over 245 tenants: dry run 5, run 5, second run 0. The database then held 0 plaintext and 10 encrypted notes.
+- Unit tests, lint, mypy, coverage and pre-commit: see the final check in this session.
+
+Key tests added:
+- `test_notes_are_written_encrypted_and_bound_to_their_tenant`
+- `test_legacy_plaintext_notes_are_backfilled_once_audited_and_rotatable`
+- `test_database_rejects_a_note_with_both_or_neither_body_form`
+
+Open issues / risks:
+- Remote environments must run `prahari encrypt-case-notes` once after deploying. Until then, old notes stay plaintext and remain readable.
+- Dropping the legacy `body` column is a later migration, after every environment reports `plaintext_notes=0`.
+- In-memory test fakes keep notes in plaintext (test-only).
+
+Interview notes:
+- Expand-and-backfill pattern: an additive schema change, application writes only the new form, then an idempotent, verified, audited backfill; the column is contracted later.
+- AAD binds ciphertext to its tenant, so a row copied into another tenant can't be decrypted.
+- Key IDs in the ciphertext let rotation rewrap history without downtime.
+
+Next: run the backfill on remote; later, a migration to drop `case_notes.body`.
+
+## Phase B13.x report — Full-repo review hardening (2026-12-13)
+Plan followed: partly. The backend, web, CI and infra were read line by line by parallel reviewers, and each finding was verified before it was fixed. The `ai/` and docs reviewers stopped early because they hit a usage limit, so their findings are **not** included here and still need a pass.
+
+Done:
+- **Database** (new migration `20261213090000_partition_rls_decision_immutability`, additive only):
+  - Partitions of `transactions`/`payment_decisions` are no longer readable directly by app roles; a partition query used to skip the parent's RLS.
+  - `ensure_monthly_partitions` runs through a worker-executable SECURITY DEFINER function with a parent allow-list. The worker calls it itself (throttled), so pg_cron is no longer needed.
+  - Decision evidence columns are immutable; only state-machine columns may change.
+  - `ping_api_tick()` is owner-only, and `app_config` is read-only for app roles, so the tick URL can no longer be repointed.
+  - Unique partial index enforces SOP I-09: one open ACCOUNT hold per account.
+- **Backend correctness and security:**
+  - Payee identity is resolved through keyed blind indexes only, and IFSC is required with an account number (it is never guessed).
+  - Live scoring reads the consortium level for every identifier type.
+  - Hold, trace, consortium and idempotency writes take row or advisory locks; idempotency reclaim, complete and release are bound to the request hash (`IdempotencyKeyRef`).
+  - API client and membership changes are audited with the acting principal.
+  - Webhook SSRF check uses `is_global`, and blocking DNS resolution moves off the event loop.
+  - The ONNX bridge is offloaded to a thread when it is blocking.
+  - Worker `last_error` is PII-redacted.
+  - `AwareDatetime` and bounds on trace, hold, consortium and payment schemas.
+  - Dashboard endpoint now requires authentication.
+  - Hold explanation deadline frozen; leap-year-safe year arithmetic.
+  - Trace truncation flagged on a full page.
+  - Policy rule values type-checked at compile time.
+  - Authz **fails closed** on unknown actions.
+- **Settings:** `ENV=prod` requires https Supabase URLs (loopback exempt) and an explicit `TRUSTED_PROXY_CIDRS`.
+- **Ops scripts:** `set_db_role_passwords.py` and `dev_create_users.py` refuse remote hosts without explicit flags, and never use dev passwords remotely. Uvicorn runs with `--no-access-log`, because query strings can carry identifiers.
+- **Tests:**
+  - Repository integration tests (trace, payments, sweeps, feature store, revocation fallback) now run as `prahari_api`/`prahari_worker` instead of the RLS-bypassing superuser.
+  - `PRAHARI_REQUIRE_LIVE_DB=1` (set in CI) turns DB-gated skips into failures.
+  - The evidence fail-closed test always runs the quarantine path.
+  - Payments pagination asserts a real, disjoint second page.
+  - Realistic names and numbers replaced with fictional ones.
+- **Web:**
+  - Same-origin `sanitizeNextPath` for sign-in and MFA (blocks the `/\host` open redirect).
+  - `apiPath` encodes every route param in API paths.
+  - Production session cookies are always `Secure`.
+  - Tenant-switch PATCH handles backend outages (503).
+  - `ConfirmationDialog` catches rejections, blocks double submit and resets when closed.
+  - "Promote to Case" errors are shown inline.
+  - Graph shortest path uses element lookup instead of `#uuid` selectors.
+  - Browser-composed AI drafts are no longer labelled as model output.
+- **CI and infra:**
+  - Compose gains a one-shot `migrate` service (loopback guards intact). `api`/`worker` get in-network DB URLs, and `web` waits for API readiness.
+  - Pre-commit Ruff runs the locked 0.17.x instead of 0.8.4.
+  - The ticker fails on an empty secret or a non-https URL.
+  - Keepalive must hit `/health/ready`.
+  - `.gitignore` covers key material.
+  - Docker/DAST env handling and the `pg_ok` gate in `ci.yml`.
+
+Files created/changed:
+- **Migration:** `supabase/migrations/20261213090000_partition_rls_decision_immutability.sql`
+- **backend/src/prahari:**
+  - `adapters/db/repositories/{partitions(new),auth,consortium,holds,idempotency,payments,trace}_repo.py`
+  - `adapters/{features/postgres_store,features/resilient,models/ai_bridge,notify/webhook}.py`
+  - `api/{idempotency,v1/admin_auth,v1/cases,v1/payments,v1/trace}.py`
+  - `api/schemas/{payments,trace,holds,consortium}.py`
+  - `application/payments/scoring_service.py`
+  - `domain/{authz,holds,policy,trace}.py`
+  - `ports/{auth,feature_store}.py`
+  - `settings.py`, `cli/app.py`, `workers/{bootstrap,runtime,handlers/builtin}.py`
+- **Backend scripts and images:** `backend/scripts/{set_db_role_passwords,dev_create_users}.py`, `backend/Dockerfile`, `docker/backend-ai.Dockerfile`
+- **backend/tests:**
+  - New: `integration/test_review_hardening_db.py`, `unit/test_payee_identity.py`, `unit/test_ops_script_guards.py`
+  - Updated: integration conftest and repo tests, unit/security/api tests, fakes
+- **web:**
+  - New: `src/lib/security/safe-redirect.ts`, `src/lib/api/path.ts`, `tests/safe-redirect.test.ts`
+  - Updated: sign-in/MFA pages, `api/auth/session/route.ts`, `ConfirmationDialog.tsx`, `GraphExplorerWorkspace.tsx`, `InvestigatorPanel.tsx`, 16 dashboard pages (`apiPath`)
+  - Regenerated: `src/types/api/openapi.d.ts`
+- **Repo root and CI:** `docker-compose.yml`, `.pre-commit-config.yaml`, `.gitignore`, `.github/workflows/{ci,ticker,keepalive}.yml`
+- **docs:** `openapi.json`, `configuration.md`, `data-model.md`, `CODEBASE_MAP.md`, `UI_SECURITY_ASSUMPTIONS.md`, `runbooks/deploy.md`, `progress.md`
+
+Commands run and results:
+- **Static checks:** lint=ok (ruff 0.17.6, src+tests), format=ok, mypy --strict src=ok (159 files).
+- **Backend tests:**
+  - unit+property: 343 passed.
+  - integration+api on a freshly rebuilt disposable PG18 (20 migrations applied): 81 passed, 2 skipped (live Redis not running locally).
+  - Coverage: domain=94.12%, overall=85.38%.
+- **Web:** tsc=ok, eslint (max-warnings 0)=ok, vitest: 43 passed.
+- **Compose:** `docker compose --profile app config` is valid. The stack was **not** started (Docker Desktop is stopped).
+
+Key tests added:
+- `test_partitions_are_not_directly_readable_by_app_roles`
+- `test_worker_can_roll_partitions_forward_and_new_ones_are_locked`
+- `test_decision_columns_other_than_state_are_immutable`
+- `test_app_roles_cannot_repoint_the_tick_or_call_it`
+- `test_only_one_open_account_hold_per_account`
+- `test_live_scoring_sees_revoked_and_risky_mobiles_as_api_role`
+- `test_api_client_and_membership_changes_are_audited`
+- payee identity and ops-script guard unit tests
+- `sanitizeNextPath` / `apiPath` vitest cases
+
+Open issues / risks:
+- `ai/` and docs review findings are still pending.
+- **Not verified locally:**
+  - the Compose `migrate` service and stack;
+  - the Redis differential feature-store test and the revocation fallback test, now on `prahari_api` (the Postgres read and revoke paths were smoke-checked as `prahari_api`).
+- **Known, not fixed** (larger design changes):
+  - cross-tenant composite FKs
+  - unbounded trace graph load
+  - Redis 7-day velocity key growth
+  - idempotency complete/response atomicity across transactions
+  - unused SOP config keys (R21)
+  - notice template coverage
+  - R17 layering leaks (application importing adapters)
+  - case/investigator review races
+  - webhook DNS pinning (TOCTOU between resolve and connect)
+- The holds unique index fails to build on a database that already has duplicate open ACCOUNT holds. That is intended, since such duplicates already violate SOP I-09: clean them up before migrating.
+
+Interview notes:
+- Postgres RLS on a partitioned parent does not protect direct partition access. Revoking partition grants and forcing RLS with no policy closes it, and new partitions inherit the same lockdown through one SECURITY DEFINER function.
+- Integration tests must run as the production roles: a superuser test passes even when RLS or grants are broken.
+- Fail-closed defaults everywhere: unknown authz actions, missing route params, empty tick secrets and DB-gated test skips in CI all fail instead of passing silently.
+
+Next: finish the `ai/` and docs review pass, then run the Compose stack and CI once Docker and the GitHub remote are available.
+
+## Phase B13.y report — `ai/` and docs review (2026-12-13)
+Plan followed: yes. Read `ai/` and `docs/` line by line, checked each finding against the code, fixed confirmed defects with tests, then corrected the docs against measured results. Deviation: findings that need model retraining were not changed (see Open issues).
+
+Done:
+- **R13 (critical):** `ai.reproducibility.get_ai_logger` no longer calls `structlog.configure`. Importing `ai` from the backend (`ai_bridge`) had replaced the backend's PII-redaction processor chain.
+- **Investigator grounding:**
+  - Delimiter-proof `<UNTRUSTED_DATA>` wrapping of evidence, policy excerpts and the question before any LLM call.
+  - The validator reports malformed or fabricated `EV:` ids instead of raising, and rejects narratives that cite no evidence and rupee figures in `INR`/`Rs`/`₹` that evidence doesn't back.
+  - LLM output that fails validation falls back to the deterministic draft.
+  - Failed drafts cannot be converted to Part 1 commands, and claims are never re-pointed at unrelated evidence.
+  - The tool budget covers every planned lookup; any skipped lookup becomes a `TOOL_BUDGET_EXHAUSTED` gap.
+- **Artifacts:**
+  - Single-read hash-and-load (no TOCTOU) for the calibrator, payer, mule and ONNX artifacts.
+  - The ONNX sha256 is mandatory.
+- **Scoring correctness:**
+  - A CLEARED payee no longer hides a revoked or risky mobile in fusion.
+  - Risk-reducing SHAP reasons are no longer shown to customers or reported as fired indicators.
+  - Real fallback latency is measured.
+  - The latency tracker is bounded.
+  - `recall_at_max_fpr` handles ties.
+  - PSI uses categorical bins for low-cardinality features.
+- **RAG:**
+  - The PMLA playbook is relabelled `INTERNAL_POLICY`.
+  - Citation validity is checked against the store.
+  - Filter compliance is computed only over cases that declare forbidden docs.
+  - Flagged chunks no longer push clean results out of `top_k`.
+- **Reports:** drift report regenerated with serving-parity features and measured latency. `evaluate_all.py` refuses to benchmark unavailable models.
+- **Dependency vulnerability:** `orjson` 3.13.0 (PYSEC-2026-4403..4406, no fixed release) was removed from `backend/`. The two call sites now use stdlib `json` / `JSONResponse`, and `poe sec` is clean.
+- **Retention dry run:** `prahari archive` now uses the worker purge's `RetentionPolicy` and predicates (`retention_policy_from_settings`, shared with the worker). Previously it reported 30-day and 7-day windows and SUCCEEDED-only jobs, and skipped revoked tokens.
+- **Gitleaks:** narrow allowlist for synthetic `b"c" * 32` test keys. History scan: 0 leaks in 29 commits.
+- **Docs corrected against code and measured results:**
+  - Security status, checklist, test matrix, pentest report and risk register (new `RSK-13`).
+  - `configuration.md` (19 missing settings; `METRICS_TOKEN` and `RUN_INPROCESS_WORKER`).
+  - Data retention, data model (all 20 migrations), CODEBASE_MAP resolved items.
+  - `web/README.md`, frontend test, performance and architecture reports, API mapping §3, UI security assumptions.
+  - AI architecture (23 fs-1 fields), payer ONNX parity (`< 1e-4`), GNN dimensions, governance, investigator agent, RAG, drift, AI status and test strategy.
+  - Latency figures, runbooks, ADR 0005, relative links.
+
+Files created/changed:
+- `ai/` changes:
+  - `reproducibility.py`
+  - `investigator/{safety,validation,llm,schemas,graph,evaluation}.py`
+  - `rag/{ingestion,retrieval,evaluation}.py`
+  - `inference/{loader,provider,fallback,monitoring}.py`
+  - `calibration/calibrator.py`, `models/{payer,mule}/model.py`, `fusion/risk_fusion.py`, `explainability/payer_shap.py`
+  - `evaluation/metrics.py`, `monitoring/data_drift.py`
+  - `scripts/{generate_drift_report,evaluate_all}.py`, `artifacts/reports/*`
+  - new tests in `tests/security/`, `tests/inference/` and `tests/unit/`
+- `backend/` changes:
+  - `pyproject.toml`, `uv.lock`
+  - `api/v1/payments.py`, `api/middleware/proxy_tls.py`
+  - `application/retention.py`, `cli/app.py`, `workers/bootstrap.py`
+  - `tests/api/test_dev_scenarios.py`
+- Root and other:
+  - `.gitleaks.toml`
+  - `docs/*` as listed above, `docs/sbom.cdx.json`
+  - `web/README.md`
+
+Commands run and results:
+- lint=ok, mypy=ok (backend 159 files, ai 170 files).
+- Backend unit = 343 passed.
+- API = 34 passed.
+- Coverage: domain = 94.19%, overall = 85.38%.
+- ai pytest = 87 passed; Bandit 0 (backend and ai).
+- Backend `pip-audit` 0.
+- web: vitest 43 passed (7 files); `next build` OK (37 routes, Next 16.5.0); `npm audit --omit=dev` 0.
+- pre-commit `--all-files`: clean.
+- Integration: not re-run in this phase (Docker Desktop is offline here; 24 DB tests failed to connect). The last live run, earlier on 2026-12-13, had 81 passed and 2 skipped.
+
+Key tests added:
+- `test_investigator_grounding.py` (wrapper escape, malformed/fabricated ids, no-citation, rupee notations, LLM fallback, tool-budget gap, Part 1 conversion)
+- `test_logging_isolation.py`
+- `test_artifact_integrity.py`
+- `test_inference_review_fixes.py`
+- `test_part1_adapter_reports_only_risk_raising_reasons`
+- `test_retention_dry_run_uses_the_purge_windows_and_predicates`. This replaces the stub test that pinned 6 categories: the purge removes 7 row classes, and the old windows were wrong.
+
+Open issues / risks:
+- **`ai/` `pip-audit` fails:** `orjson` 3.13.0 is a transitive dependency of `langgraph-sdk` / `langsmith`, and no fixed release exists. The CI `ai` job will fail on it until upstream ships a fix or Amiya accepts the risk (`RSK-13`).
+- **Training integrity, not fixed (needs retraining and regenerated metrics):**
+  - The hybrid variant is selected on test PR-AUC.
+  - GNN embeddings are stacked with possible future-edge leakage.
+  - `leakage_checks_passed=True` is hardcoded in 3 trainers (and is used as a registry gate).
+  - Hybrid thresholds are chosen in raw score space.
+  - Calibrator selection and ECE are in-sample.
+  - `payee_local_mule_score` is derived from the label.
+  - `new_payees_7d` has train/serve skew.
+  - `beneficiary_risk_freshness_hours` is None at serving time.
+  - Training is nondeterministic (PYTHONHASHSEED, torch determinism, `list(set)` in graph stats).
+  - Mule feature definitions differ from the backend's.
+  - ScamWorld shortcuts: shared mobiles and RELATED_TO edges only between mules; dormant-account pre-activity is missing.
+- Raw `datetime.now()` in `ai/investigator/{tools,schemas}.py` and `ai/rag/ingestion.py` (R6-style).
+- The web UI still uses fallbacks for `/v1/dashboard/summary`, `/v1/me/tenants`, `GET /v1/accounts`, `GET /v1/traces`, `GET /v1/reports/ncrp` and `GET /v1/admin/tenants`, which the API now provides.
+- Playwright was not re-run after the Next 16 upgrade.
+
+Interview notes:
+- A library must never configure global logging: one `structlog.configure` in an imported package silently removed the host service's PII redaction.
+- LLM grounding has to fail closed at every boundary: wrap untrusted text, validate the output, fall back deterministically, and refuse to persist a draft that failed validation.
+- A dry-run report is only trustworthy if it shares the real job's policy object and predicates. Two copies of retention windows had already drifted apart.
+
+Next: decide on the training-integrity retrain and the `orjson` risk acceptance. Then run the live DB suite and CI once Docker and the GitHub remote are available.
+
+## Phase B13.z report — Web console wired to the new list/summary endpoints (2026-12-13)
+Plan followed: yes. Every screen that still used a workaround for an endpoint the API now provides was switched over. Response schemas already existed in `web/src/types/api/contracts.ts` and were checked against `docs/openapi.json`. UI gates match the server permission for each endpoint.
+
+Done:
+- **Dashboard:** KPI cards read exact counts from `GET /v1/dashboard/summary` (open alerts, open cases, payments under review, proposed/approved holds, quarantined evidence). If the summary fails, they fall back to page counts marked `+` (`lib/utils/kpi.ts`). Queues and charts still come from bounded list queries.
+- **Institution switcher:** `components/layout/TenantSwitcher.tsx` lists memberships from `GET /v1/me/tenants`. Free-text code entry is now only a fallback for when that list fails.
+- **`/dashboard/accounts`:** a cursor-paginated directory from `GET /v1/accounts` replaces the alert/case/hold "discovered accounts" workaround. A new `account` status domain was added.
+- **`/dashboard/fund-tracing`:** a recent-traces list from `GET /v1/traces`, with a status filter.
+- **`/dashboard/reports`:** filed STR and NCRP lists (`GET /v1/reports/str|ncrp`), refreshed after create/approve. Correction to my earlier §3 note: the page previously only POSTed STR reports and never listed them.
+- **`/dashboard/admin/institutions`:** the hardcoded seed table was removed (R1). The registry now comes from `GET /v1/admin/tenants` and is gated on `admin:users`, the permission the server requires.
+
+Files created/changed:
+- New:
+  - `web/src/components/layout/TenantSwitcher.tsx`
+  - `web/src/components/reports/FiledReportsCard.tsx`
+  - `web/src/lib/utils/kpi.ts`
+  - `web/tests/endpoint-wiring.test.tsx`
+- Changed:
+  - `web/src/components/layout/AppHeader.tsx`
+  - `web/src/app/(protected)/dashboard/{page,accounts/page,fund-tracing/page,reports/page,admin/institutions/page}.tsx`
+  - `web/src/lib/constants/status.ts`, `web/src/lib/query/query-keys.ts`
+  - `web/e2e/journeys.spec.ts`
+- Docs:
+  - `docs/FRONTEND_API_MAPPING.md`, `docs/FRONTEND_TEST_REPORT.md`
+  - `docs/UI_SECURITY_ASSUMPTIONS.md`, `docs/SECURITY_IMPLEMENTATION_STATUS.md`
+
+Commands run and results:
+- `tsc --noEmit` clean; ESLint `--max-warnings=0` clean.
+- vitest: 56 passed (8 files; 13 new).
+- `next build` OK.
+- Playwright: 6/6 journeys passed on Next 16.5.0, including Journey G, which now asserts the account directory renders from `/v1/accounts`.
+- Backend/ai: not touched in this phase.
+
+Key tests added (`endpoint-wiring.test.tsx`):
+- KPI exact-vs-fallback formatting.
+- Dashboard shows summary totals and falls back to `N+`.
+- TenantSwitcher lists memberships and switches; manual entry appears only on error.
+- STR/NCRP lists.
+- Account directory cursor paging and `cases:read` gating.
+- Trace status filter.
+- Institutions registry from the API, with `admin:users` gating.
+
+Open issues / risks:
+- `GET /v1/notifications` and `GET /v1/search` still don't exist; the bell and global search keep their documented fallbacks.
+- Dashboard charts and queues still sample the latest 50 rows. Only the KPI counts are exact.
+
+Interview notes:
+- A KPI built from a paginated list is a lower bound. Show it as `N+`, or ask the server for a count; never present a sampled number as a total.
+- UI permission gates should mirror the exact server permission per endpoint (`admin:users` for the tenant registry, not the broader page gate), so the UI never fires a request it knows will be refused.
+- Removing a hardcoded "reference" table from a page is an R1 fix, even though it looked harmless.
+
+Next: the model retrain in its own session; `/v1/notifications` and `/v1/search` endpoints if the product needs them.
+
+## Phase B13-AI report — Training-integrity fixes and honest retrain
+Plan followed: yes. Deviations:
+- The hybrid stacks one out-of-fold GNN *score* per encoder instead of 32 embedding dimensions, because embedding axes are not comparable across fold models.
+- One extra bug, found while retraining, was fixed: LightGBM early-stopped at iteration 1 on `binary_logloss`.
+
+Done:
+- **Selection and calibration**
+  - Hybrid variant selected on validation PR-AUC; test is scored once, after selection.
+  - Hybrid thresholds chosen on calibrated val scores.
+  - Calibrator chosen by out-of-fold Brier on `cal`; Brier/ECE reported on unseen `val`.
+  - Tie-aware, full-precision threshold profiles; unattainable caps are flagged.
+- **Graph pipeline**
+  - One `HeteroData` per split cutoff; GNNs trained on the train-cutoff graph (fixed epochs, no val labels).
+  - Out-of-fold GNN scores for train rows (K=5).
+  - Graph stats read neighbour status observed before each cutoff from all accounts.
+- **Leakage gate**
+  - `leakage_checks_passed` is computed by `ai/evaluation/leakage_checks.py`:
+    - label-named columns;
+    - split ordering and entity disjointness;
+    - truncation invariance on label-scrubbed data;
+    - graph cutoff;
+    - out-of-fold use.
+  - Full report stored in the manifest; `LocalModelRegistry.register` refuses failing manifests.
+- **Serving parity**
+  - `payee_local_mule_score` is the Layer-1 `BaselineMuleModel` score of the payee's `MuleFeatureVector` at its last transaction (label-free).
+  - `new_payees_7d` uses the serving definition (first payment to the payee within 7d).
+  - Freshness is `None`, as at serving.
+  - Mule `MuleFeatureVector` fields computed by `serving_parity.py`, identical to the backend store.
+- **Determinism**
+  - Sorted neighbour truncation in `graph_stats`.
+  - `torch.use_deterministic_algorithms`.
+  - LightGBM `deterministic`.
+- **ScamWorld v1.1.0**
+  - Household shared devices, mobiles and `RELATED_TO` edges among legit accounts.
+  - Mule background activity.
+  - Legit dormant-reactivation hard negatives and 60-day pre-window history.
+  - `opened_at` kept in sync with account age.
+  - Config written into the manifest before it is saved.
+- **Low items**
+  - `register_model --promote` requires a model card.
+  - Mule loader requires a declared feature schema that matches the booster.
+  - ONNX parity is also checked on 512 real rows.
+- Retrained all models and regenerated the manifests and reports.
+
+Files created/changed:
+- New:
+  - `ai/evaluation/leakage_checks.py`
+  - `ai/features/mule/serving_parity.py`
+  - `ai/tests/unit/test_training_integrity.py`
+- Changed — models and pipelines:
+  - `ai/models/{payer/train.py,payer/model.py,mule/train.py,mule/hybrid.py,mule/model.py,graph/trainer.py,baselines/rules_baseline.py}`
+  - `ai/calibration/calibrator.py`
+  - `ai/evaluation/threshold_analysis.py`
+- Changed — features:
+  - `ai/features/{payer/builder.py,mule/builder.py,graph/graph_stats.py,graph/graph_builder.py}`
+- Changed — inference, schemas, simulator, scripts:
+  - `ai/inference/registry.py`
+  - `ai/schemas/model_schema.py`
+  - `ai/reproducibility.py`
+  - `ai/explainability/mule_explanations.py`
+  - `ai/simulation/scamworld/{generator,graph_generator,mule_networks,normal_behaviour}.py`
+  - `ai/data_ingestion/scamworld_loader.py`
+  - `ai/scripts/{export_models,register_model,train_payer,train_graph}.py`
+- Changed — tests:
+  - `ai/tests/{evaluation/test_calibration.py,inference/test_fusion_and_inference.py,unit/test_scamworld.py,graph/test_hetero_graph_and_gnn.py,integration/test_backend_bridge.py}`
+- Artifacts: `ai/artifacts/manifests/*`, `ai/artifacts/reports/*`
+- Docs:
+  - `docs/{MODEL_EVALUATION,MODEL_CARD,AI_PROJECT_STATUS,PAYER_MODEL_DESIGN,MULE_MODEL_DESIGN,GRAPH_ML_DESIGN,SCAMWORLD_SPECIFICATION,AI_INTERVIEW_PREPARATION}.md`
+
+Commands run and results:
+- ai gates:
+  - `ruff format --check` 175 files OK; `ruff check` clean.
+  - `mypy .` 173 files clean; `bandit` 0 issues.
+  - `pytest` **101 passed** (was 87).
+- Backend `poe check`:
+  - Passed earlier in this phase: 352 passed.
+  - Final run: format, lint and mypy clean, but **2 failed / 378 passed**:
+    - `tests/api/test_trace.py::test_postgres_trace_repo_with_stub_engine`
+    - `tests/unit/test_scam_warning_templates.py::test_approved_translation_is_served_in_the_payer_language`
+  - Both are in backend files changed 19:25–20:00 by another concurrent session; this phase did not touch `backend/`.
+- Measured before → after (synthetic ScamWorld):
+
+| Model | Metric | Before | After |
+| --- | --- | ---: | ---: |
+| Payer `A2c` (test n=3,442, 27 pos.) | PR-AUC | 0.9850 | 0.7438 |
+| | ROC-AUC | 0.9999 | 0.9901 |
+| | Recall@1% | 1.0000 | 0.6667 |
+| | FP/1k | 0.00 | 0.88 |
+| | Val Brier / ECE (sigmoid) | — | 0.0034 / 0.0074 |
+| Payer rules `A0` | PR-AUC | 0.8236 | 0.4976 |
+| Mule tabular XGB (n=109, 9 pos.) | PR-AUC | 0.7314 | 0.3473 |
+| | Reported calibration ECE | 1.2e-17 (in-sample) | 0.1038 (val) |
+| Hybrid | Selected variant | `A5`, chosen on test | `A6`, chosen on val |
+| | Val PR-AUC | — | 0.9821 |
+| | Test PR-AUC | 1.0000 | 0.9889 |
+| | Hard-neg FPR | — | 0.1111 |
+| ONNX parity | Max abs diff | 8.06e-08 (random rows) | 2.71e-07 (512 real rows) |
+| Latency | p50 / p95 / p99 (ms) | — | 1.09 / 1.18 / 1.25 |
+| Leakage checks | All 3 manifests | hardcoded `true` | computed, passed |
+
+Key tests added:
+- `test_training_integrity.py`, 14 tests:
+  - out-of-fold and holdout calibration;
+  - tie-aware and unattainable thresholds;
+  - truncation-invariance catches a re-injected label leak;
+  - `new_payees_7d` equals the backend store;
+  - label-free payee score;
+  - mule vector equals the backend store;
+  - `PYTHONHASHSEED` subprocess determinism;
+  - torch determinism;
+  - ScamWorld shortcut removal and manifest config;
+  - mule loader schema;
+  - LightGBM AP early stopping;
+  - real-row export parity.
+- Hybrid test now asserts val-based selection, OOF, graph cutoffs and the computed leakage report.
+
+Open issues / risks:
+- Test sets are tiny (27 payer, 9 mule positives); PR-AUC differences between variants are within noise.
+- Standalone GNNs still score test PR-AUC 1.0; mule-to-mule transfer edges remain a strong structural signal in ScamWorld. All leakage checks pass.
+- Isotonic calibration of the tabular mule model has an unattainable 5% alert-budget cap: its top tied group is too large.
+- The tuned monotonic payer candidate (chosen on val) tests below the default LightGBM; it was deliberately not switched on test evidence.
+- `ai/artifacts/reports/evidently_amount_smurfing.html` is newly generated and untracked; decide whether to commit or ignore it.
+- Backend: the 2 failing tests belong to the concurrent backend session.
+
+Interview notes:
+- A near-perfect metric on synthetic data is a bug report. Here it was a label-derived feature, test-set model selection and in-sample stacking. Fixing them cost about 0.24 PR-AUC and produced numbers that can be defended.
+- Leakage flags must be computed, not asserted. The strongest check rebuilds features from label-scrubbed, truncated data and requires bit-identical output; it catches a re-injected leak in tests.
+- Removing one leak can unmask another bug: the label shortcut hid that LightGBM early-stopped at iteration 1 on logloss.
+
+Next: owner review of the honest numbers; consider larger ScamWorld test sets (more seeds / accounts) to narrow the confidence intervals.
+
+## Phase README-portfolio report — Strong root README (2026-12-19)
+Plan followed: yes.
+
+Done:
+- Replaced the short root README with a comprehensive portfolio README covering the product, UI, backend, AI/ML, security, architecture, setup, verification, status, limitations, and contribution boundaries.
+- Added a Mermaid end-to-end platform flow and explicit repository layout.
+- Kept live-system, regulatory, and model claims qualified as implemented, simulated, prototype-grade, or synthetic.
+- Added accurate local setup and verification commands for backend, AI, web, Docker, and Supabase workflows.
+- Verified that every local Markdown link in the README resolves to an existing repository path.
+
+Files created/changed:
+- `README.md`
+- `docs/progress.md`
+
+Commands run and results:
+- README link validation: all local links resolve.
+- Markdown diff whitespace check: no whitespace errors.
+- Application code, tests, dependencies, migrations, and deployment assets were not changed.
+- Existing worktree modifications and untracked files were preserved.
+
+Key tests added:
+- None. This was documentation-only.
+
+Open issues / risks:
+- The README badge and repository status depend on the GitHub workflow and actual remote branch state.
+- Deployment and release claims should be revalidated after pushing and running the remote CI suite.
+- A repository license should be selected and a `LICENSE` file added before describing the project as open source.
+
+Interview notes:
+- A strong README leads with the system flow and engineering boundaries, not a list of technologies.
+- Explicitly separating synthetic and live integrations builds trust with recruiters and reviewers.
+- The architecture, verification commands, and known limitations give interviewers concrete areas to question and assess.
+
+Next: clean or review the worktree, run the relevant verification suite, commit the README, and push through the normal GitHub UI workflow.
+
+## Phase Deep-Verification report — Repository deep test and focused fixes (2026-12-19)
+Plan followed: yes. Existing worktree changes were preserved; only the failing trace fixture, two verification/test-harness items, and the secret baseline were updated.
+
+Done:
+- Backend format, lint, strict type check, and default test suite are green: 382 passed, 62 environment markers deselected.
+- Backend coverage gates are green: overall 85.36%, domain 94.31%.
+- Backend coverage task passed 382 tests and 198 unit/property domain tests.
+- Backend security task passes Bandit and pip-audit after replacing an assert with an explicit invariant exception.
+- AI formatting, lint, strict type check, and test suite are green: 101 passed.
+- Web type check, ESLint, and Vitest suite are green: 63 passed.
+- The graph JSDOM test now mocks Cytoscape instead of emitting an unsupported canvas warning.
+- Playwright end-to-end journeys are green: 6 passed.
+- Next.js production build is green across 29 static/dynamic routes.
+- Web production dependency audit reports zero vulnerabilities.
+- All pre-commit hooks are green, including Ruff and detect-secrets.
+- Docker/Compose live verification could not run because the Docker Desktop Linux engine is unavailable.
+- Live PostgreSQL/Redis/ClamAV integration verification could not run without the Docker/Supabase environment.
+
+Files created/changed:
+- `backend/tests/api/test_trace.py`
+- `backend/src/prahari/adapters/notify/webhook.py`
+- `web/tests/more-components.test.tsx`
+- `.secrets.baseline`
+- `docs/progress.md`
+
+Commands run and results:
+- `uv run poe check`: lint, format, mypy, and 382 backend tests passed.
+- `uv run poe cov`: overall coverage 85.36%; domain coverage 94.31%.
+- `uv run poe sec`: Bandit and pip-audit passed.
+- AI Ruff format/check, mypy, pytest: 101 passed.
+- AI pip-audit: no fixed dependency release is available for the existing transitive `orjson 3.13.0` PYSEC findings; this remains an open upstream risk.
+- `npm run check`: 63 Vitest tests passed.
+- `npm run build`: Next.js production build passed.
+- `npm run test:e2e`: 6 Playwright journeys passed.
+- `npm audit --omit=dev --audit-level=high`: zero runtime vulnerabilities.
+- `pre-commit run --all-files`: all hooks passed.
+
+Key fixes:
+- Added the missing credit-prefetch result row to the trace stub-engine test.
+- Replaced the webhook assert with an explicit invariant exception for Bandit and Ruff compatibility.
+- Mocked Cytoscape in the JSDOM graph component test to remove unsupported-canvas noise.
+- Normalized and refreshed false-positive SHA/placeholder entries in the detect-secrets baseline.
+
+Open issues / risks:
+- Docker Desktop daemon is offline in this session, so Compose, live DB/RLS/Redis, container builds, and live integration suites remain unverified locally.
+- AI dependency audit still reports four PYSEC findings for transitive `orjson 3.13.0`; no fixed release was available at test time.
+- Some test suites still use in-memory or scripted repository implementations; live database and worker evidence should be re-run on a ready Docker/Supabase environment.
+
+Interview notes:
+- A green result only counts after the exact failing path is reproduced and rerun; the trace failure was a stale stub, not a production trace implementation failure.
+- Security tooling findings must be separated into real defects, accepted upstream risk, and false-positive artifact hashes.
+- Frontend E2E passes validate journeys and UI wiring, while live persistence and RLS require separate infrastructure runs.
+
+Next: start Docker Desktop/Supabase, run integration/Redis/ClamAV and container builds, then review the staged secret-baseline and source diffs before any GitHub push.

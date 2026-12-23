@@ -14,7 +14,7 @@ Represent every business deadline explicitly as **data** (`next_deadline_at`, `n
 
 1. In-process worker loop while the API container is awake.
 2. `pg_cron` every minute calling `pg_net` to POST a signed ping to `/internal/jobs/tick` (waking the API).
-3. GitHub Actions cron (`ticker.yml`) every 15 minutes as an external backup.
+3. GitHub Actions cron (`ticker.yml`) every 5 minutes as an external backup.
 
 ## Alternatives Considered
 

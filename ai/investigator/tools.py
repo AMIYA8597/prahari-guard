@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
@@ -85,6 +86,18 @@ def build_case_record_from_evidence_bundle(
     )
 
 
+@lru_cache(maxsize=1)
+def shared_policy_rag_store() -> InMemoryHybridRagStore:
+    """Index the policy/SOP corpus once per process (P2 item 21).
+
+    The store is read-only after indexing (search never mutates it), so every registry can
+    share it instead of re-reading and re-embedding the whole corpus on each draft request.
+    """
+    store = InMemoryHybridRagStore()
+    store.index_documents(load_prahari_policy_corpus())
+    return store
+
+
 class InvestigatorToolRegistry:
     """Allowlisted read-only tool dispatcher enforcing strict tenant scoping and result caps."""
 
@@ -102,9 +115,7 @@ class InvestigatorToolRegistry:
 
     @staticmethod
     def _default_rag_store() -> InMemoryHybridRagStore:
-        store = InMemoryHybridRagStore()
-        store.index_documents(load_prahari_policy_corpus())
-        return store
+        return shared_policy_rag_store()
 
     def register_case(self, record: CaseInvestigationRecord) -> None:
         self._cases[(record.tenant_id, record.case_id)] = record

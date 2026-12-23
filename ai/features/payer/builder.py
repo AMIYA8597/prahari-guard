@@ -12,15 +12,17 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ai.features.mule.serving_parity import LedgerTxn, compute_serving_mule_vector
 from ai.features.payer.amount_features import compute_amount_features
 from ai.features.payer.behavioural_features import compute_behavioural_features
 from ai.features.payer.beneficiary_features import compute_beneficiary_features
 from ai.features.payer.transaction_features import compute_transaction_features
 from ai.features.payer.velocity_features import compute_velocity_features
 from ai.features.versioning import PAYER_FEATURE_SCHEMA_VERSION, PAYER_MODEL_NUMERIC_FEATURES
+from ai.models.baselines.rules_baseline import MuleRulesBaseline
 from prahari.core.timeutil import IST
 from prahari.domain.features.schema import FeatureSchemaFs1
-from prahari.domain.features.streaming import VelocityAttempt, Welford
+from prahari.domain.features.streaming import VelocityAttempt, Welford, hour_bucket_utc
 from prahari.domain.scoring import SessionSignals
 
 
@@ -34,6 +36,33 @@ class _PayerHistoryState:
     welford: Welford
     last_txn_ts: datetime | None = None
     seen_payees: set[str] | None = None
+    new_payee_hours: deque[int] | None = None
+
+
+_HOURS_IN_7D = 168
+
+
+def _new_state() -> _PayerHistoryState:
+    return _PayerHistoryState(
+        attempts=deque(),
+        incoming_24h=deque(),
+        prior_30d_debits=deque(),
+        prior_hours_ist=deque(maxlen=200),
+        daily_outflow={},
+        welford=Welford(),
+        seen_payees=set(),
+        new_payee_hours=deque(),
+    )
+
+
+def _serving_new_payees_7d(new_payee_hours: deque[int], now_ms: int) -> int:
+    """Backend definition: payees whose *first* payment from this payer falls in the trailing
+    168 UTC hour buckets (memory/Redis ``np:`` buckets, Postgres ``payee_edges.first_seen_at``)."""
+    now_hour = hour_bucket_utc(now_ms)
+    min_hour = now_hour - (_HOURS_IN_7D - 1)
+    while new_payee_hours and new_payee_hours[0] < min_hour:
+        new_payee_hours.popleft()
+    return sum(1 for h in new_payee_hours if min_hour <= h <= now_hour)
 
 
 def build_offline_payer_feature_dataset(
@@ -41,12 +70,30 @@ def build_offline_payer_feature_dataset(
     accounts_df: pd.DataFrame,
     *,
     include_payee_risk_snapshot: bool = False,
+    serving_parity: bool = False,
 ) -> pd.DataFrame:
     """Chronological event-time feature builder over transaction & account tables.
 
     Strictly forbids future information: each transaction `t` only sees records with `event_ts < t`.
+
+    ``payee_local_mule_score`` is what the backend serves from ``mule_scores``: the Layer-1
+    ``BaselineMuleModel`` applied to the payee's ``MuleFeatureVector`` as of its last ingested
+    transaction (the ``mule.features.update`` job runs on every ``transaction.ingested``). It is
+    ``None`` until the payee has a transaction, and it never reads labels or observed status.
+
+    ``serving_parity=True`` (what model training uses) removes train/serve skew by
+    construction: the point-in-time history is snapshotted into the same fs-1 vector the
+    backend feature store serves, and the model features are produced by the *serving* code
+    path (`compute_online_payer_features_from_fs1`) with the same context the backend passes.
+    Signals serving cannot supply today (previous-txn gap, 30d percentile, declared-profile
+    ratio, incoming flows, time-of-day history, trusted-contact state) therefore look exactly
+    as they will in production instead of being learned from information the live path lacks.
+    The full-history features (default) stay available for analytics and drift reports.
     """
     acct_lookup = accounts_df.set_index("account_ref").to_dict(orient="index")
+    mule_model = MuleRulesBaseline() if include_payee_risk_snapshot else None
+    ledgers: dict[str, list[LedgerTxn]] = {}
+    mule_score_cache: dict[str, tuple[int, float, datetime]] = {}
     ordered = txns_df.sort_values(["event_ts", "txn_id"], kind="mergesort").reset_index(drop=True)
 
     states: dict[str, _PayerHistoryState] = {}
@@ -63,15 +110,7 @@ def build_offline_payer_feature_dataset(
 
         st = states.get(payer)
         if st is None:
-            st = _PayerHistoryState(
-                attempts=deque(),
-                incoming_24h=deque(),
-                prior_30d_debits=deque(),
-                prior_hours_ist=deque(maxlen=200),
-                daily_outflow={},
-                welford=Welford(),
-                seen_payees=set(),
-            )
+            st = _new_state()
             states[payer] = st
 
         # Prune expired rolling windows before computing features at ev_ts
@@ -112,21 +151,34 @@ def build_offline_payer_feature_dataset(
             failed_count_24h=0,
             now=ev_ts,
         )
+        vel_feats["new_payees_7d"] = _serving_new_payees_7d(
+            st.new_payee_hours if st.new_payee_hours is not None else deque(), int(ev_ts.timestamp() * 1000)
+        )
 
         e_count, e_total, e_first = edge_counts.get((payer, payee), (0, 0, ev_ts))
         payee_opened = payee_meta.get("opened_at")
         if hasattr(payee_opened, "to_pydatetime"):
             payee_opened = payee_opened.to_pydatetime()
 
-        # Leakage-safe optional beneficiary risk snapshot: ONLY if observed_at <= ev_ts!
-        obs_at = payee_meta.get("observed_at")
-        if hasattr(obs_at, "to_pydatetime"):
-            obs_at = obs_at.to_pydatetime()
+        # Beneficiary risk snapshot exactly as served: Layer-1 baseline mule score of the payee,
+        # refreshed at its last transaction strictly before this one (no labels, no future data).
         local_mule_score: float | None = None
         mule_computed_at: datetime | None = None
-        if include_payee_risk_snapshot and pd.notna(obs_at) and obs_at <= ev_ts:
-            local_mule_score = 0.85 if payee_meta.get("observed_status") == "CONFIRMED_MULE" else 0.55
-            mule_computed_at = obs_at
+        payee_ledger = ledgers.get(payee)
+        if mule_model is not None and payee_ledger:
+            cached = mule_score_cache.get(payee)
+            if cached is None or cached[0] != len(payee_ledger):
+                refreshed_at = payee_ledger[-1].occurred_at
+                declared = payee_meta.get("declared_monthly_credit_paise")
+                vec = compute_serving_mule_vector(
+                    payee_ledger,
+                    opened_at=payee_opened if isinstance(payee_opened, datetime) else None,
+                    expected_monthly_credit_paise=int(declared) if pd.notna(declared) else None,
+                    now=refreshed_at,
+                )
+                cached = (len(payee_ledger), mule_model.score_vector(vec), refreshed_at)
+                mule_score_cache[payee] = cached
+            local_mule_score, mule_computed_at = cached[1], cached[2]
 
         ben_feats = compute_beneficiary_features(
             prior_payment_count=e_count,
@@ -177,20 +229,44 @@ def build_offline_payer_feature_dataset(
             **ben_feats,
             **beh_feats,
         }
+        if serving_parity:
+            record.update(
+                compute_online_payer_features_from_fs1(
+                    fs1=_fs1_snapshot(
+                        vel_feats=vel_feats,
+                        welford=st.welford,
+                        daily_median_30d_paise=_serving_daily_median_30d(st.daily_outflow, ev_ts),
+                        liquidity_event_72h=bool(getattr(row, "liquidity_event_72h", False)),
+                        payee_prior_count=e_count,
+                        payee_prior_total_paise=e_total,
+                        ben_feats=ben_feats,
+                    ),
+                    amount_paise=amt,
+                    event_ts=ev_ts,
+                    session=SessionSignals(
+                        new_device=bool(getattr(row, "session_new_device", False)),
+                        on_active_call=bool(getattr(row, "session_on_active_call", False)),
+                        call_duration_seconds=int(getattr(row, "session_call_duration_seconds", 0)),
+                        screen_share_active=bool(getattr(row, "session_screen_share_active", False)),
+                        remote_access_app_present=bool(getattr(row, "session_remote_access_app", False)),
+                    ),
+                    # Serving never passes a computed-at (ai/inference/provider.py), so freshness
+                    # is None online; training must see the same.
+                    payee_mule_computed_at=None,
+                )
+            )
         rows.append(record)
 
         # Update payer and payee history strictly AFTER recording features for ev_ts
         is_new_payee = payee not in (st.seen_payees or set())
         if st.seen_payees is not None:
             st.seen_payees.add(payee)
+        at_ms = int(ev_ts.timestamp() * 1000)
         st.attempts.append(
-            VelocityAttempt(
-                at_ms=int(ev_ts.timestamp() * 1000),
-                decision_id=str(row.txn_id),
-                amount_paise=amt,
-                payee_bidx_hex=payee if is_new_payee else f"known:{payee}",
-            )
+            VelocityAttempt(at_ms=at_ms, decision_id=str(row.txn_id), amount_paise=amt, payee_bidx_hex=payee)
         )
+        if is_new_payee and st.new_payee_hours is not None:
+            st.new_payee_hours.append(hour_bucket_utc(at_ms))
         st.prior_30d_debits.append((ev_ts, amt))
         st.prior_hours_ist.append(txn_feats["hour_ist"])
         st.welford = st.welford.push(math.log1p(amt / 100.0))
@@ -202,19 +278,77 @@ def build_offline_payer_feature_dataset(
         # Update incoming credit buffer for payee
         p_st = states.get(payee)
         if p_st is None:
-            p_st = _PayerHistoryState(
-                attempts=deque(),
-                incoming_24h=deque(),
-                prior_30d_debits=deque(),
-                prior_hours_ist=deque(maxlen=200),
-                daily_outflow={},
-                welford=Welford(),
-                seen_payees=set(),
-            )
+            p_st = _new_state()
             states[payee] = p_st
         p_st.incoming_24h.append((ev_ts, amt))
 
+        if mule_model is not None:  # both ledgers feed the payee mule-score refresh
+            ledgers.setdefault(payer, []).append(
+                LedgerTxn(
+                    occurred_at=ev_ts,
+                    direction="DEBIT",
+                    amount_paise=amt,
+                    counterparty=payee,
+                    counterparty_bank=str(row.payee_institution),
+                    device_changed_before=bool(getattr(row, "session_new_device", False)),
+                )
+            )
+            ledgers.setdefault(payee, []).append(
+                LedgerTxn(
+                    occurred_at=ev_ts,
+                    direction="CREDIT",
+                    amount_paise=amt,
+                    counterparty=payer,
+                    counterparty_bank=str(row.payer_institution),
+                    device_changed_before=False,
+                )
+            )
+
     return pd.DataFrame(rows)
+
+
+def _serving_daily_median_30d(daily_outflow: Mapping[str, int], ev_ts: datetime) -> int | None:
+    """The feature store's definition: median of IST-day outflow totals over the trailing 30
+    days *including today* (see backend `_median_daily_outflow_30d`)."""
+    cutoff_day = (ev_ts - timedelta(days=30)).astimezone(IST).date().isoformat()
+    today = ev_ts.astimezone(IST).date().isoformat()
+    vals = [v for d, v in daily_outflow.items() if cutoff_day <= d <= today]
+    return int(np.median(vals)) if vals else None
+
+
+def _fs1_snapshot(
+    *,
+    vel_feats: Mapping[str, Any],
+    welford: Welford,
+    daily_median_30d_paise: int | None,
+    liquidity_event_72h: bool,
+    payee_prior_count: int,
+    payee_prior_total_paise: int,
+    ben_feats: Mapping[str, Any],
+) -> FeatureSchemaFs1:
+    """Point-in-time fs-1 vector equivalent to what the backend feature store serves."""
+    return FeatureSchemaFs1(
+        out_count_1h=int(vel_feats["out_count_1h"]),
+        out_sum_1h_paise=int(vel_feats["out_sum_1h_paise"]),
+        out_count_24h=int(vel_feats["out_count_24h"]),
+        out_sum_24h_paise=int(vel_feats["out_sum_24h_paise"]),
+        out_count_7d=int(vel_feats["out_count_7d"]),
+        out_sum_7d_paise=int(vel_feats["out_sum_7d_paise"]),
+        new_payees_7d=int(vel_feats["new_payees_7d"]),
+        payer_amount_stats_n=welford.n,
+        payer_amount_mean_log=welford.mean,
+        payer_amount_m2_log=welford.m2,
+        payer_median_daily_outflow_30d_paise=daily_median_30d_paise,
+        liquidity_event_72h=liquidity_event_72h,
+        first_time_payee=payee_prior_count == 0,
+        payee_payment_count=payee_prior_count,
+        payee_total_paise=payee_prior_total_paise,
+        payee_whitelisted_effective=bool(ben_feats.get("payee_whitelisted_effective", False)),
+        payee_local_mule_score=ben_feats.get("payee_local_mule_score"),
+        payee_account_age_days=ben_feats.get("payee_account_age_days"),
+        payee_account_type_class=ben_feats.get("payee_account_type_class"),
+        payee_verified_merchant=bool(ben_feats.get("payee_verified_merchant", False)),
+    )
 
 
 def compute_online_payer_features_from_fs1(

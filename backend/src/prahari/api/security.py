@@ -9,7 +9,7 @@ import ipaddress
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 from urllib.parse import parse_qsl, urlencode
 from uuid import UUID
@@ -37,7 +37,12 @@ from prahari.adapters.db.repositories.auth_repo import (
 from prahari.adapters.db.uow import tenant_tx
 from prahari.core.clock import Clock, SystemClock
 from prahari.core.crypto import KeyProvider, constant_time_eq
-from prahari.core.errors import ForbiddenError, RateLimitedError, UnauthenticatedError
+from prahari.core.errors import (
+    DependencyUnavailableError,
+    ForbiddenError,
+    RateLimitedError,
+    UnauthenticatedError,
+)
 from prahari.core.logging import bind_log_context, emit_security_event, get_logger
 from prahari.core.metrics import RATE_LIMITED_TOTAL
 from prahari.domain.authz import PRIVILEGED_ROLES, Permission, Principal, permissions_for_roles
@@ -58,6 +63,11 @@ _NONCE_TTL_SECONDS = 600
 _JWKS_CACHE_TTL_SECONDS = 600
 _JWKS_REFRESH_WINDOW_SECONDS = 30
 _JWKS_REFRESH_BURST_CAP = 3
+# Stale-on-error: if the IdP's JWKS endpoint fails, keep verifying with the last good key set
+# for up to this long (keys rotate rarely; Supabase keeps old keys published for a while), and
+# retry the fetch at most every _JWKS_ERROR_RETRY_SECONDS instead of on every request.
+_JWKS_MAX_STALE_SECONDS = 6 * 3600
+_JWKS_ERROR_RETRY_SECONDS = 30
 _JWT_LEEWAY_SECONDS = 5
 _logger = get_logger(__name__)
 
@@ -118,6 +128,8 @@ class JwksVerifier:
         self._fetched_at: datetime | None = None
         self._refresh_window_start: datetime | None = None
         self._refresh_count_in_window: int = 0
+        self._last_good_at: datetime | None = None
+        self._retry_after: datetime | None = None
         self._lock = asyncio.Lock()
 
     async def _fetch_jwks(self) -> dict[str, Any]:
@@ -164,10 +176,36 @@ class JwksVerifier:
                 else:
                     self._refresh_window_start = now
                     self._refresh_count_in_window = 0
-                self._keys = await self._fetch_jwks()
-                self._fetched_at = now
+                if self._retry_after is not None and now < self._retry_after and self._keys:
+                    return self._keys.get(kid)
                 self._refresh_count_in_window += 1
+                try:
+                    keys = await self._fetch_jwks()
+                except (httpx.HTTPError, ValueError, jwt.PyJWTError) as exc:
+                    return self._serve_stale_or_fail(kid, now, exc)
+                self._keys = keys
+                self._fetched_at = now
+                self._last_good_at = now
+                self._retry_after = None
             return self._keys.get(kid)
+
+    def _serve_stale_or_fail(self, kid: str, now: datetime, exc: Exception) -> Any | None:
+        stale_ok = (
+            self._last_good_at is not None
+            and bool(self._keys)
+            and (now - self._last_good_at).total_seconds() < _JWKS_MAX_STALE_SECONDS
+        )
+        if not stale_ok:
+            _logger.error("jwks_fetch_failed_no_cache", error=type(exc).__name__)
+            msg = "Identity provider keys are unavailable"
+            raise DependencyUnavailableError(msg) from exc
+        _logger.warning(
+            "jwks_fetch_failed_serving_stale",
+            error=type(exc).__name__,
+            stale_seconds=int((now - self._last_good_at).total_seconds()) if self._last_good_at else None,
+        )
+        self._retry_after = now + timedelta(seconds=_JWKS_ERROR_RETRY_SECONDS)
+        return self._keys.get(kid)
 
     async def verify(self, token: str) -> dict[str, Any]:
         """Validate JWT signature, algorithm allowlist, iss, aud, exp, and nbf."""
@@ -201,6 +239,10 @@ class JwksVerifier:
                 raise UnauthenticatedError(msg)
             try:
                 key = await self._get_key(kid)
+            except DependencyUnavailableError:
+                # IdP outage with no usable cached keys: 503 (retryable), not a 401 that
+                # would make clients discard a valid session.
+                raise
             except Exception as exc:
                 msg = "Failed to retrieve JWKS keys"
                 raise UnauthenticatedError(msg) from exc
@@ -348,10 +390,22 @@ def _route_class_and_limit(request: Request, settings: Settings) -> tuple[str, i
     return "default", rate, rate * 2
 
 
+def _client_ip(request: Request) -> str:
+    """Client IP as resolved by TrustedProxyAndHttpsMiddleware (X-Forwarded-For only from trusted proxies).
+
+    Behind a reverse proxy ``request.client.host`` is the proxy itself, so checking it would
+    let every caller through an allowlist that contains the proxy, and block real clients.
+    """
+    resolved = getattr(request.state, "client_ip", None)
+    if isinstance(resolved, str) and resolved:
+        return resolved
+    return request.client.host if request.client else ""
+
+
 def _check_allowed_ip(request: Request, allowed_ips: tuple[str, ...]) -> None:
     if not allowed_ips:
         return
-    client_host = request.client.host if request.client else ""
+    client_host = _client_ip(request)
     try:
         addr = ipaddress.ip_address(client_host)
         allowed = any(addr in ipaddress.ip_network(cidr, strict=False) for cidr in allowed_ips)
@@ -534,9 +588,7 @@ async def current_principal(request: Request) -> Principal:
     now_ts = clock.now().timestamp()
     limiter = get_rate_limiter(request)
 
-    client_ip = getattr(request.state, "client_ip", None) or (
-        request.client.host if request.client else "unknown"
-    )
+    client_ip = _client_ip(request) or "unknown"
     pre_rl = await limiter.check(
         principal_key=f"ip:{client_ip}",
         route_class="preauth",

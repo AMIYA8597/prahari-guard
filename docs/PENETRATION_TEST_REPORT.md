@@ -2,7 +2,7 @@
 
 > **Assessment Date:** 2026-12-05 (Milestone 8 & Final Verification)
 > **Scope:** Executed automated adversarial test suites against FastAPI ASGI endpoints, Next.js BFF route handlers, domain/evidence/trace engines, and LangGraph AI investigator.
-> **Limitations:** Live PostgreSQL (`54322`) and Redis (`6379`) containers were offline on host (Docker Desktop stopped), so live Postgres RLS execution and external DAST (OWASP ZAP) remain `NOT_RUN_ENV` and are not claimed as tested.
+> **Limitations:** At the 2026-12-05 assessment Docker Desktop was stopped, so live Postgres RLS execution was `NOT_RUN_ENV`. **Update 2026-12-13:** the live suite was run against local Supabase (81 passed, 2 skipped). External DAST (OWASP ZAP) is still `NOT_RUN_ENV` and is not claimed as tested.
 
 ## 1. Penetration Test Cases & Results
 
@@ -23,10 +23,11 @@
 | `PT-FILE-01` | Path traversal filename, spoofed `.png` w/ PDF header, EICAR virus, scanner offline fail-closed | Authenticated Bank A `ANALYST` | Upload `../../receipt.pdf`, `fake.png`, EICAR, clean PDF without ClamAV | Traversal/spoof `422`; EICAR `REJECTED`; offline `QUARANTINED` (`409` download) | **PASS** — All blocks + maker-checker approval enforced | `test_evidence_files.py` | Fixed `".."` check + Dual-role test -> PASS |
 | `PT-AI-01` | Zero-width Unicode prompt injection (`ig\u200bnore`), hallucinated LLM prose, unsigned pickle/JSON tampering | Case record + adversarial question / tampered JSON | `GroundedInvestigatorAgent.run()` w/ hallucinating LLM; tampered artifact `.load()` | Validator blocks hallucination fail-closed; `.load()` rejects missing/bad SHA-256 | **PASS** — `validation_passed=False`, prose suppressed, `ValueError` on artifact | `ai/tests/security/test_investigator_security.py` | Fixed claim_type literal -> PASS |
 | `PT-WEB-01` | BFF token leak in JSON, cross-origin CSRF POST/DELETE, path traversal in `/api/proxy`, unauth `/api/ai-artifacts`, stored XSS `<img onerror>` / `<script>`, CSP headers | Next.js BFF route handlers & React table UI | `GET/POST /api/auth/session`, `GET /api/proxy/v1/../internal`, `GET /api/ai-artifacts`, XSS payload render, `next.config.ts` headers | No `access_token` in JSON; `403` CSRF; `400` traversal; `401` artifacts; escaped text with zero `<script>`/`<img>` DOM nodes; CSP verified | **PASS** — All 5 security Vitest specs + `next build` passed | `web/tests/security.test.ts` | Added `X-Prahari-CSRF` + React XSS check -> PASS |
-| `PT-DB-LIVE` | Live Postgres RLS execution across tenants (`T-DB-04`..`05`) & Redis rate limiting | Running Docker Postgres `54322` + Redis `6379` | `uv run poe test-int` | Zero cross-tenant leakage under RLS | **NOT_RUN_ENV** — Docker Desktop daemon stopped on host | N/A (offline static checks in `test_db_security.py` pass) | Blocked by host env |
+| `PT-DB-LIVE` | Live Postgres RLS execution across tenants (`T-DB-04`..`05`) & Redis rate limiting | Running Docker Postgres `54322` + Redis `6379` | `uv run poe test-int` | Zero cross-tenant leakage under RLS | **PASS (2026-12-13)** — local Supabase, `poe test-int` 81 passed / 2 skipped | Cross-tenant reads return 0 rows; partitions and privileges checked as the app roles | Closed (CI job still recommended) |
 
 ## 2. Retest & Remediation Summary
 
 All 12 findings (`SEC-001`..`SEC-012`) discovered in Milestone 0 received implemented fixes across Milestones 1–8 except:
-1. Live Postgres `poe test-int` execution (`DOCKER_OFFLINE`).
-2. `npm audit` major-version CVEs (`next@16` / `postcss` build-time warning, `vitest@5` dev-only, `zod@4` breaking major bump — documented in `SECURITY_RISK_REGISTER.md` with CI `--audit-level=critical` enforcement on `--omit=dev`).
+1. ~~Live Postgres `poe test-int` execution~~ — run 2026-12-13 against local Supabase (81 passed, 2 skipped).
+2. ~~`npm audit` major-version CVEs~~ — closed 2026-12-13: `next@16` / `zod@4` installed, `npm audit --omit=dev` reports 0 and CI enforces `--audit-level=high`.
+3. `orjson` 3.13.0 advisories (PYSEC-2026-4403..4406, no fixed release): removed from `backend/`; still present in `ai/` as a `langgraph-sdk`/`langsmith` transitive dependency (`RSK-13`).

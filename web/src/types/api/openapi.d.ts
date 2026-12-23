@@ -1905,6 +1905,8 @@ export interface components {
             broken_at_seq?: number | null;
             /** Checked Count */
             checked_count: number;
+            /** Next From Seq */
+            next_from_seq?: number | null;
             /** Ok */
             ok: boolean;
             /** Reason */
@@ -2360,9 +2362,9 @@ export interface components {
             approved_holds: number;
             /**
              * Mode
-             * @default simulated
+             * @enum {string}
              */
-            mode: string;
+            mode: "live" | "demo" | "in_memory";
             /** Open Alerts */
             open_alerts: number;
             /** Open Cases */
@@ -4920,7 +4922,10 @@ export interface operations {
     };
     verify_audit_endpoint_v1_audit_verify_post: {
         parameters: {
-            query?: never;
+            query?: {
+                from_seq?: number;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4934,6 +4939,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditVerifyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

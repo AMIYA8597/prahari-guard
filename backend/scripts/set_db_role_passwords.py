@@ -13,6 +13,7 @@ import asyncpg  # type: ignore[import-untyped]  # asyncpg lacks py.typed stubs
 from dotenv import load_dotenv
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+MIN_REMOTE_PASSWORD_LEN = 24
 DEFAULT_LOCAL_ADMIN_URL = (
     "postgresql://postgres:postgres@127.0.0.1:54322/postgres"  # pragma: allowlist secret
 )
@@ -69,8 +70,19 @@ def main() -> int:
         )
         return 2
 
-    api_pw = os.environ.get("PRAHARI_API_DB_PASSWORD", "prahari_api_local_dev")
-    worker_pw = os.environ.get("PRAHARI_WORKER_DB_PASSWORD", "prahari_worker_local_dev")
+    api_pw = os.environ.get("PRAHARI_API_DB_PASSWORD", "").strip()
+    worker_pw = os.environ.get("PRAHARI_WORKER_DB_PASSWORD", "").strip()
+    if host not in LOCAL_HOSTS:
+        # Never give remote app roles a password that is published in this repository.
+        if len(api_pw) < MIN_REMOTE_PASSWORD_LEN or len(worker_pw) < MIN_REMOTE_PASSWORD_LEN:
+            sys.stderr.write(
+                "Remote role passwords must come from PRAHARI_API_DB_PASSWORD and "
+                f"PRAHARI_WORKER_DB_PASSWORD (at least {MIN_REMOTE_PASSWORD_LEN} characters each).\n"
+            )
+            return 2
+    else:
+        api_pw = api_pw or "prahari_api_local_dev"
+        worker_pw = worker_pw or "prahari_worker_local_dev"
     ro_pw = os.environ.get("PRAHARI_READONLY_DB_PASSWORD")
 
     asyncio.run(_apply(admin_url, api_pw, worker_pw, ro_pw))

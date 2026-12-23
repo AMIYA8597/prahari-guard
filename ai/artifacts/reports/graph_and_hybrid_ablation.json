@@ -1,37 +1,92 @@
 {
-  "best_model": "A5_mule_xgb_plus_graphsage",
+  "best_model": "A6_mule_xgb_plus_gat",
+  "selection_split": "val",
+  "leakage_checks_passed": true,
+  "leakage_report": {
+    "passed": true,
+    "checks": {
+      "no_label_derived_features": {
+        "passed": true,
+        "detail": "label-like columns: []"
+      },
+      "temporal_split_ordering": {
+        "passed": true,
+        "detail": "cutoffs strictly increase train<val<cal<test"
+      },
+      "entity_disjoint_splits": {
+        "passed": true,
+        "detail": "0 accounts shared between splits"
+      },
+      "truncation_invariance": {
+        "passed": true,
+        "detail": "80 train accounts rebuilt at 2026-11-19T00:00:00+00:00 from label-scrubbed data; 0 differing cells in []; not rebuilt here (checked separately): ['gnn_gat_score']"
+      },
+      "graph_edges_before_cutoff": {
+        "passed": true,
+        "detail": "graphs with edges after cutoff: {}"
+      },
+      "gnn_train_rows_out_of_fold": {
+        "passed": true,
+        "detail": "out-of-fold folds per GNN: {'GRAPHSAGE': 5, 'GAT': 5}"
+      }
+    }
+  },
   "ablations": {
     "A3_mule_xgb_tabular": {
-      "raw_pr_auc": 0.8980632008154943,
-      "raw_recall_at_5pct": 0.6666666666666666,
-      "calibrated_pr_auc": 0.8980632008154943,
-      "brier_score": 0.028455677477771085,
+      "val_raw_pr_auc": 0.51074016563147,
+      "val_calibrated_brier": 0.14384851980007687,
+      "raw_pr_auc": 0.3088624210883989,
+      "raw_recall_at_5pct": 0.1111111111111111,
+      "calibrated_pr_auc": 0.3048983314555502,
+      "brier_score": 0.13232726618820978,
+      "ece": 0.12200976420260465,
+      "operating_threshold": 1.0,
+      "precision_at_threshold": 0.3684210526315789,
+      "recall_at_threshold": 0.7777777777777778,
       "hard_negative_fpr": 0.0,
       "n_features": 33
     },
     "A4_mule_xgb_plus_graph_stats": {
-      "raw_pr_auc": 0.9035702369035702,
-      "raw_recall_at_5pct": 0.6666666666666666,
-      "calibrated_pr_auc": 0.806348014681348,
-      "brier_score": 0.02332664852085657,
-      "hard_negative_fpr": 0.0,
+      "val_raw_pr_auc": 0.602045177045177,
+      "val_calibrated_brier": 0.050716097011509365,
+      "raw_pr_auc": 0.6506377680290724,
+      "raw_recall_at_5pct": 0.3333333333333333,
+      "calibrated_pr_auc": 0.6506377680290724,
+      "brier_score": 0.04685648821162712,
+      "ece": 0.08406707530163966,
+      "operating_threshold": 0.180868593422466,
+      "precision_at_threshold": 0.47058823529411764,
+      "recall_at_threshold": 0.8888888888888888,
+      "hard_negative_fpr": 0.1111111111111111,
       "n_features": 44
     },
     "A5_mule_xgb_plus_graphsage": {
-      "raw_pr_auc": 1.0,
-      "raw_recall_at_5pct": 0.6666666666666666,
-      "calibrated_pr_auc": 1.0,
-      "brier_score": 0.0002043731772467259,
-      "hard_negative_fpr": 0.0,
-      "n_features": 76
+      "val_raw_pr_auc": 0.8523809523809522,
+      "val_calibrated_brier": 0.035910556216144814,
+      "raw_pr_auc": 0.7599206349206349,
+      "raw_recall_at_5pct": 0.4444444444444444,
+      "calibrated_pr_auc": 0.5446078431372549,
+      "brier_score": 0.044438905191504216,
+      "ece": 0.019645681746282832,
+      "operating_threshold": 0.8,
+      "precision_at_threshold": 0.625,
+      "recall_at_threshold": 0.5555555555555556,
+      "hard_negative_fpr": 0.1111111111111111,
+      "n_features": 45
     },
     "A6_mule_xgb_plus_gat": {
-      "raw_pr_auc": 0.8181818181818182,
+      "val_raw_pr_auc": 0.9821428571428572,
+      "val_calibrated_brier": 0.02357442348667779,
+      "raw_pr_auc": 0.9888888888888889,
       "raw_recall_at_5pct": 0.6666666666666666,
-      "calibrated_pr_auc": 0.8181818181818182,
-      "brier_score": 0.015242078836741056,
-      "hard_negative_fpr": 0.0,
-      "n_features": 76
+      "calibrated_pr_auc": 0.9888888888888889,
+      "brier_score": 0.019304756216576287,
+      "ece": 0.07646032846788356,
+      "operating_threshold": 0.19218693865610703,
+      "precision_at_threshold": 0.6923076923076923,
+      "recall_at_threshold": 1.0,
+      "hard_negative_fpr": 0.1111111111111111,
+      "n_features": 45
     }
   },
   "graph_benchmarks": {
@@ -40,13 +95,13 @@
       "n_positives": 9,
       "positive_rate": 0.08256880733944955,
       "threshold": 0.5,
-      "pr_auc": 1.0,
+      "pr_auc": 1.0000000000000002,
       "roc_auc": 1.0,
       "precision": 1.0,
       "recall": 1.0,
       "f1": 1.0,
-      "brier_score": 3.373761148472206e-05,
-      "ece": 0.0005744964745640067,
+      "brier_score": 0.0008875261864598591,
+      "ece": 0.005787676781622313,
       "fp_per_1k_legit": 0.0,
       "customer_friction_rate": 0.0,
       "recall_at_0_5pct_budget": 0.1111111111111111,
@@ -58,9 +113,11 @@
       "precision_at_50": 0.18,
       "simulated_scams_intercepted": 9,
       "legitimate_payments_interrupted": 0,
-      "train_seconds": 1.6979,
-      "extraction_seconds": 0.0103,
-      "peak_rss_mb": 479.57
+      "train_seconds": 1.1531,
+      "extraction_seconds": 0.015,
+      "peak_rss_mb": 461.69,
+      "oof_folds": 5,
+      "trained_on_cutoff": "2026-11-19T00:00:00+00:00"
     },
     "GAT": {
       "n_samples": 109,
@@ -69,13 +126,13 @@
       "threshold": 0.5,
       "pr_auc": 1.0000000000000002,
       "roc_auc": 1.0,
-      "precision": 0.9,
+      "precision": 0.6923076923076923,
       "recall": 1.0,
-      "f1": 0.9473684210526315,
-      "brier_score": 0.006822946268083931,
-      "ece": 0.013145490294879615,
-      "fp_per_1k_legit": 10.0,
-      "customer_friction_rate": 0.01,
+      "f1": 0.8181818181818182,
+      "brier_score": 0.02495223415838008,
+      "ece": 0.058332608946772085,
+      "fp_per_1k_legit": 40.0,
+      "customer_friction_rate": 0.04,
       "recall_at_0_5pct_budget": 0.1111111111111111,
       "recall_at_1pct_budget": 0.2222222222222222,
       "recall_at_2pct_budget": 0.3333333333333333,
@@ -84,10 +141,12 @@
       "precision_at_25": 0.36,
       "precision_at_50": 0.18,
       "simulated_scams_intercepted": 9,
-      "legitimate_payments_interrupted": 1,
-      "train_seconds": 3.3024,
-      "extraction_seconds": 0.0238,
-      "peak_rss_mb": 491.85
+      "legitimate_payments_interrupted": 4,
+      "train_seconds": 2.4955,
+      "extraction_seconds": 0.0259,
+      "peak_rss_mb": 473.66,
+      "oof_folds": 5,
+      "trained_on_cutoff": "2026-11-19T00:00:00+00:00"
     }
   }
 }

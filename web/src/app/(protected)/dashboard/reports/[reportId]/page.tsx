@@ -14,6 +14,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useAuth } from "@/lib/auth/auth-context";
 import { formatIstDateTime } from "@/lib/formatters/dates";
 import { NcrpReportOutSchema, StrReportOutSchema, type NcrpReportOut, type StrReportOut } from "@/types/api/contracts";
+import { apiPath } from "@/lib/api/path";
 
 function ReportDetailInner() {
   const params = useParams<{ reportId: string }>();
@@ -25,11 +26,11 @@ function ReportDetailInner() {
     queryKey: ["report-export", kind, params.reportId],
     queryFn: async () => {
       if (kind === "ncrp") {
-        return apiClient.get<NcrpReportOut>(`/v1/reports/ncrp/${params.reportId}/export`, {
+        return apiClient.get<NcrpReportOut>(apiPath`/v1/reports/ncrp/${params.reportId}/export`, {
           schema: NcrpReportOutSchema,
         });
       }
-      return apiClient.get<StrReportOut>(`/v1/reports/str/${params.reportId}/export`, {
+      return apiClient.get<StrReportOut>(apiPath`/v1/reports/str/${params.reportId}/export`, {
         schema: StrReportOutSchema,
       });
     },

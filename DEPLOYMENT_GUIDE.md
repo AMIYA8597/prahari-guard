@@ -9,7 +9,7 @@ This guide documents reproducible local and containerized deployment of all PRAH
 
 - **Python**: 3.12 (`uv` package manager)
 - **Node.js**: 20/22 LTS + `npm`
-- **Database & Auth**: Supabase CLI + PostgreSQL 16 (local via Docker Desktop or hosted Supabase project)
+- **Database & Auth**: Supabase CLI + PostgreSQL 17 (matches `supabase/config.jsonc`; local via Docker Desktop or hosted Supabase project)
 - **Cache / Online Features**: Redis 7 (`redis:7-alpine` in `docker-compose.yml` or hosted Upstash)
 
 ---
@@ -29,7 +29,7 @@ This guide documents reproducible local and containerized deployment of all PRAH
 
 ---
 
-## 3. Database Schema & 17 Ordered Supabase Migrations
+## 3. Database Schema & 21 Ordered Supabase Migrations
 
 Configuration lives in `supabase/config.jsonc` (not `config.toml`). Migrations in `supabase/migrations/` are the single source of truth (never edit applied migrations):
 
@@ -50,6 +50,10 @@ Configuration lives in `supabase/config.jsonc` (not `config.toml`). Migrations i
 15. `20261205120000_security_rls_hardening.sql`
 16. `20261205130000_evidence_files.sql`
 17. `20261205140000_token_revocations.sql`
+18. `20261212120000_worker_retention_purge.sql`
+19. `20261212130000_case_notes_encrypted_body.sql`
+20. `20261213090000_partition_rls_decision_immutability.sql`
+21. `20261213120000_tenant_composite_foreign_keys.sql`
 
 Apply locally (Docker running):
 ```powershell
@@ -74,8 +78,9 @@ cd web; npm ci; npm run dev           # http://127.0.0.1:3000
 ```
 
 ### Containerized Stack (`docker-compose.yml` `--profile app`)
-- `backend/Dockerfile`: Multi-stage non-root `prahari` user running Uvicorn (`--no-server-header`) on port `8000` with `/health/live` healthcheck and restricted `/app/var/evidence_store/{quarantine,approved}` permissions.
-- `web/Dockerfile`: Multi-stage non-root `nextjs` user running Next.js 15 production server (`npm run start`) on port `3000`.
+- `backend/Dockerfile`: Multi-stage non-root `prahari` user running Uvicorn (`--no-server-header`) on port `8000` with `/health/live` healthcheck and restricted `/app/var/evidence_store/{quarantine,approved}` permissions (`RUN_INPROCESS_WORKER=false` by default; `worker` service runs separately).
+- `docker/backend-ai.Dockerfile`: Opt-in image bundling the `ai` package for ONNX payer scoring and the LangGraph investigator.
+- `web/Dockerfile`: Multi-stage non-root `nextjs` user running Next.js 16 standalone server (`node server.js`) on port `3000`.
 - Build & start:
 ```powershell
 docker compose --profile app up --build -d

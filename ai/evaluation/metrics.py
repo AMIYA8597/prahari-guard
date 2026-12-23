@@ -50,7 +50,9 @@ def recall_at_max_fpr(y_true: np.ndarray, y_score: np.ndarray, max_fpr: float) -
     neg_scores = np.sort(y_score[neg_mask])[::-1]
     max_fp = int(np.floor(max_fpr * len(neg_scores)))
     cutoff = float(neg_scores[min(max_fp, len(neg_scores) - 1)]) if max_fp < len(neg_scores) else -1.0
-    preds = y_score > cutoff if max_fp == 0 else y_score >= cutoff
+    # Strictly above the (max_fp+1)-th highest negative: at most max_fp negatives are flagged even
+    # with ties (">=" flagged at least max_fp+1, overstating recall at the target FPR).
+    preds = y_score > cutoff
     return float(np.sum((y_true == 1) & preds)) / float(pos_total)
 
 

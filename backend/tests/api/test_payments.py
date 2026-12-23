@@ -19,7 +19,7 @@ from prahari.api.security import JwksVerifier
 from prahari.application.admin_auth import IssueApiClientInput, issue_api_client
 from prahari.client import SignedClient
 from prahari.core.clock import MutableClock
-from prahari.core.crypto import BlindIndexer, ConsortiumHasher
+from prahari.core.crypto import AesGcmKeyring, BlindIndexer, ConsortiumHasher
 from prahari.domain.audit import verify_audit_chain
 from prahari.domain.enums import IdentifierType, Role, TenantKind
 from prahari.main import create_app
@@ -213,7 +213,14 @@ async def test_t_pay_02_03_senior_and_trusted_contact_cooling() -> None:
     b_early = r_early.json()
     assert b_early["action"] == "DELAY"
     assert "TRUSTED_CONTACT_UNAVAILABLE" in b_early["reasons"]
-    assert b_early["customer_message"]["language"] == "bn"
+    # The payer prefers Bengali, but the bn scam templates are still NEEDS_NATIVE_REVIEW, so the
+    # rendered notice falls back to the approved English template (never unreviewed text).
+    msg = b_early["customer_message"]
+    assert msg["template_id"] == "SCAM_WARNING_ON_CALL"
+    assert msg["language"] == "en"
+    assert "Active Phone Call Detected" in msg["text"]
+    assert "1930" in msg["text"]
+    assert "₹60,000" in msg["text"]
 
     # T-PAY-02: Past 24h cooling -> TRUSTED_CONFIRM (+ DELAY) -> confirm -> DELAYED
     clock.advance(timedelta(hours=25))
@@ -239,6 +246,17 @@ async def test_t_pay_02_03_senior_and_trusted_contact_cooling() -> None:
     r_rev_tc = await psp.request("DELETE", "/v1/customers/CIF-SEN-1/trusted-contact")
     assert r_rev_tc.status_code == 200
     assert r_rev_tc.json()["revoked"] is True
+    # Setting and removing the trusted contact each queue a customer notice (the CIF-SEN-1
+    # customer prefers bn; its templates are not yet approved, so English is used).
+    # DELAY decisions also queue a PAYMENT_DELAYED notice with the scheduled release time.
+    tc_notices = [n for _t, _c, n in env["pay_repo"].customer_notices]
+    assert [n.template_id for n in tc_notices] == [
+        "TRUSTED_CONTACT_CHANGED",
+        "PAYMENT_DELAYED",
+        "PAYMENT_DELAYED",
+        "TRUSTED_CONTACT_CHANGED",
+    ]
+    assert {n.language for n in tc_notices} == {"en"}
 
 
 async def test_t_pay_01_04_05_06_08_flows_and_audit() -> None:
@@ -359,6 +377,18 @@ async def test_t_pay_01_04_05_06_08_flows_and_audit() -> None:
             json_body=_score_payload("T-KILL-1", "PRBA0000001:100000001", "CIF-STD-1", "anyone@prbb", 10_000),
         )
         assert r_kill.json()["action"] == "DECLINE"
+
+        # The customer is told about the control change: a rendered, encrypted IN_APP notice is
+        # queued in the same transaction (delivered later by the notice.deliver job, R19).
+        tid = env["tenant_id"]
+        all_notices = [n for t, _c, n in env["pay_repo"].customer_notices if t == tid]
+        assert "PAYMENT_DELAYED" in {n.template_id for n in all_notices}  # the earlier DELAY decision
+        notices = [n for n in all_notices if n.template_id == "KILL_SWITCH_CHANGED"]
+        assert len(notices) == 1
+        keyring = AesGcmKeyring(env["settings"].pii_keys, env["settings"].PII_ACTIVE_KID)
+        body = keyring.decrypt_text(notices[0].body_enc, aad=str(tid).encode("utf-8"))
+        assert "Status: ON (digital payments blocked)" in body
+        assert "Effective At (IST):" in body
         assert verify_audit_chain(env["pay_repo"].audit_rows[env["tenant_id"]]).ok is True
 
 
@@ -494,6 +524,21 @@ async def test_t_pay_07_degraded_shadow_policy_and_latency_t_pay_12_13() -> None
         )
         assert r_prom_nosha.status_code == 409
 
+        # Registration cannot skip the promotion gates by asking for CHAMPION (or RETIRED) directly.
+        for i, status in enumerate(("CHAMPION", "RETIRED")):
+            r_direct = await client.post(
+                "/v1/admin/models",
+                headers={**hdr_plat, "Idempotency-Key": f"mod-reg-direct-{i:02d}"},
+                json={
+                    "name": "payer_onnx",
+                    "version": f"9.0.{i}",
+                    "kind": "PAYER_APP",
+                    "format": "ONNX",
+                    "status": status,
+                },
+            )
+            assert r_direct.status_code == 409, r_direct.text
+
 
 async def test_policy_lifecycle_pagination_and_latency_t_pay_13() -> None:
     """Exercise keyset pagination, policy maker-checker activation, and T-PAY-13 local latency."""
@@ -527,13 +572,15 @@ async def test_policy_lifecycle_pagination_and_latency_t_pay_13() -> None:
 
         r_list = await client.get("/v1/payments?limit=2", headers=hdr_a)
         assert r_list.status_code == 200
-        assert len(r_list.json()["items"]) == 2
-        if r_list.json()["next_cursor"]:
-            r_p2 = await client.get(
-                f"/v1/payments?limit=2&cursor={r_list.json()['next_cursor']}",
-                headers=hdr_a,
-            )
-            assert r_p2.status_code == 200
+        page1 = r_list.json()
+        assert len(page1["items"]) == 2
+        # Three decisions with limit=2 must paginate: a missing cursor is a bug, not a skip.
+        assert page1["next_cursor"]
+        r_p2 = await client.get(f"/v1/payments?limit=2&cursor={page1['next_cursor']}", headers=hdr_a)
+        assert r_p2.status_code == 200
+        page2_ids = {item["id"] for item in r_p2.json()["items"]}
+        assert page2_ids
+        assert page2_ids.isdisjoint({item["id"] for item in page1["items"]})
 
         assert (await client.get("/v1/admin/policies", headers=hdr_a)).status_code == 200
         assert (await client.get("/v1/admin/models", headers=hdr_a)).status_code == 200

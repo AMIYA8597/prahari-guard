@@ -21,7 +21,13 @@ jobs:
           python3 - <<'PY'
           import hmac, os, urllib.request, time
           url = os.environ["TICK_URL"]
-          secret = os.environ["TICK_SECRET"].encode("utf-8")
+          raw_secret = os.environ.get("TICK_SECRET", "")
+          if not raw_secret.strip():
+              # An empty HMAC key would sign every tick with a guessable key; fail loudly instead.
+              raise SystemExit("::error::secrets.PRAHARI_TICK_SECRET is not set for this repository")
+          if not url.startswith("https://"):
+              raise SystemExit("::error::vars.PRAHARI_TICK_URL must be an https:// URL")
+          secret = raw_secret.encode("utf-8")
           ts = str(int(time.time())).encode("utf-8")
           sig = hmac.new(secret, ts, "sha256").hexdigest()
           req = urllib.request.Request(

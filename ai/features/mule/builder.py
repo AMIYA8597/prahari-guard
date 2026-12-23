@@ -11,6 +11,11 @@ from ai.features.mule.account_features import compute_account_level_features
 from ai.features.mule.counterparty_features import compute_counterparty_relationship_features
 from ai.features.mule.fan_in_out import compute_fan_in_out_features
 from ai.features.mule.pass_through import compute_pass_through_features
+from ai.features.mule.serving_parity import (
+    SERVING_MULE_FIELDS,
+    compute_serving_mule_vector,
+    ledger_rows_to_txns,
+)
 from ai.features.mule.temporal_features import compute_temporal_mule_features
 from ai.features.versioning import MULE_FEATURE_SCHEMA_VERSION
 from prahari.domain.features.schema import MuleFeatureVector
@@ -23,6 +28,7 @@ def _prepare_account_ledger(txns_df: pd.DataFrame, cutoff_ts: datetime) -> pd.Da
     if eligible.empty:
         return pd.DataFrame(
             columns=[
+                "txn_id",
                 "account_ref",
                 "counterparty_ref",
                 "counterparty_institution",
@@ -35,6 +41,7 @@ def _prepare_account_ledger(txns_df: pd.DataFrame, cutoff_ts: datetime) -> pd.Da
 
     debits = pd.DataFrame(
         {
+            "txn_id": eligible["txn_id"].astype(str),
             "account_ref": eligible["payer_account_ref"].astype(str),
             "counterparty_ref": eligible["payee_account_ref"].astype(str),
             "counterparty_institution": eligible["payee_institution"].astype(str),
@@ -48,6 +55,7 @@ def _prepare_account_ledger(txns_df: pd.DataFrame, cutoff_ts: datetime) -> pd.Da
     )
     credit_df = pd.DataFrame(
         {
+            "txn_id": eligible["txn_id"].astype(str),
             "account_ref": eligible["payee_account_ref"].astype(str),
             "counterparty_ref": eligible["payer_account_ref"].astype(str),
             "counterparty_institution": eligible["payer_institution"].astype(str),
@@ -95,6 +103,17 @@ def build_mule_feature_dataset(
             cutoff_ts=cutoff_ts,
         )
 
+        # Fields the backend MuleFeatureVector owns are computed with the serving definitions,
+        # overriding the AI analytic variants (no train/serve skew for the shared fields).
+        vec = compute_serving_mule_vector(
+            ledger_rows_to_txns(acct_txns),
+            opened_at=opened_at,
+            expected_monthly_credit_paise=int(arow.declared_monthly_credit_paise),
+            now=cutoff_ts,
+        )
+        serving = {f: getattr(vec, f) for f in SERVING_MULE_FIELDS}
+        serving["incoming_amount_30d_paise"] = vec.credits_30d_paise
+
         rows.append(
             {
                 "account_ref": acct_ref,
@@ -110,6 +129,7 @@ def build_mule_feature_dataset(
                 **pt_f,
                 **tmp_f,
                 **rel_f,
+                **serving,
             }
         )
     return pd.DataFrame(rows)

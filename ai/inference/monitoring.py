@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 
 import numpy as np
+
+MAX_LATENCY_SAMPLES = 10_000
 
 
 @dataclass(slots=True)
@@ -13,7 +16,9 @@ class InferenceLatencyTracker:
 
     budget_total_ms: float = 100.0
     budget_inference_ms: float = 10.0
-    samples_ms: list[float] = field(default_factory=list)
+    # Bounded: the provider lives for the whole process, so an unbounded list would grow forever
+    # and percentiles would describe all history instead of recent traffic.
+    samples_ms: deque[float] = field(default_factory=lambda: deque(maxlen=MAX_LATENCY_SAMPLES))
     fallback_count: int = 0
     total_count: int = 0
 

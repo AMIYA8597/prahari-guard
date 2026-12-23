@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Literal, Protocol, runtime_checkable
 from uuid import UUID
 
 from prahari.domain.features.schema import FeatureSchemaFs1, MuleFeatureVector
@@ -129,6 +129,19 @@ class ReferenceSignalReader(Protocol):
     async def read_reference_signals(self, query: FeatureReadQuery) -> ReferenceSignals:
         """Return authoritative reference signals for the payer/payee in `query`."""
         ...
+
+
+@runtime_checkable
+class MuleFeatureSource(Protocol):
+    """Anything that can compute ledger-backed mule features for one account."""
+
+    async def compute_mule_features(
+        self,
+        *,
+        tenant_id: UUID,
+        account_id: UUID,
+        now: datetime,
+    ) -> MuleFeatureVector: ...
 
 
 class FeatureStore(Protocol):

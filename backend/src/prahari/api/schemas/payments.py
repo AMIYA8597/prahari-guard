@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from prahari.domain.enums import (
     ActorType,
@@ -49,6 +49,16 @@ class ScorePayeeRef(BaseModel):
         if self.kind is CounterpartyKind.ACCOUNT and not self.account_number:
             msg = "account_number is required when payee.kind is ACCOUNT"
             raise ValueError(msg)
+        # An account number is only an identity together with its bank: without the IFSC
+        # the consortium, mule-score and payee-history lookups would hit the wrong account.
+        if self.account_number and not self.ifsc:
+            msg = "ifsc is required with account_number"
+            raise ValueError(msg)
+        if self.kind not in (CounterpartyKind.VPA, CounterpartyKind.ACCOUNT) and not (
+            self.vpa or self.mobile or self.account_number
+        ):
+            msg = f"payee.kind {self.kind.value} needs a vpa, mobile or account_number"
+            raise ValueError(msg)
         return self
 
 
@@ -68,7 +78,7 @@ class ScorePaymentRequest(BaseModel):
 
     txn_ref: str = Field(min_length=3, max_length=128)
     rail: PaymentRail
-    initiated_at: datetime
+    initiated_at: AwareDatetime  # naive times would be read as server-local (R6)
     payer: ScorePayerRef
     payee: ScorePayeeRef
     amount_paise: int = Field(ge=1, le=1_000_000_000_000)
@@ -124,7 +134,7 @@ class PaymentOutcomeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     outcome: Literal["EXECUTED", "FAILED"]
-    occurred_at: datetime | None = None
+    occurred_at: AwareDatetime | None = None
     rrn: str | None = Field(default=None, max_length=64)
 
 

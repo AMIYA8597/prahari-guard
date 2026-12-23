@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 
 from prahari.adapters.db.repositories.ingest_repo import PostgresIngestRepository
+from prahari.api.schemas.bounded import AccountRef, CustomerRef
 from prahari.api.schemas.ingest import (
     AddVpaRequest,
     AddVpaResponse,
@@ -47,7 +48,7 @@ def get_ingest_service(request: Request) -> IngestService:
 @router.put("/customers/{external_ref}", response_model=UpsertCustomerResponse)
 async def upsert_customer(
     request: Request,
-    external_ref: str,
+    external_ref: CustomerRef,
     payload: UpsertCustomerRequest,
     principal: Annotated[Principal, Depends(require(Permission.INGEST_WRITE))],
 ) -> UpsertCustomerResponse:
@@ -58,7 +59,7 @@ async def upsert_customer(
 @router.put("/accounts/{account_ref}", response_model=UpsertAccountResponse)
 async def upsert_account(
     request: Request,
-    account_ref: str,
+    account_ref: AccountRef,
     payload: UpsertAccountRequest,
     principal: Annotated[Principal, Depends(require(Permission.INGEST_WRITE))],
 ) -> UpsertAccountResponse:
@@ -69,7 +70,7 @@ async def upsert_account(
 @router.post("/accounts/{account_ref}/vpas", response_model=AddVpaResponse, status_code=201)
 async def add_vpa(
     request: Request,
-    account_ref: str,
+    account_ref: AccountRef,
     payload: AddVpaRequest,
     principal: Annotated[Principal, Depends(require(Permission.INGEST_WRITE))],
 ) -> AddVpaResponse:

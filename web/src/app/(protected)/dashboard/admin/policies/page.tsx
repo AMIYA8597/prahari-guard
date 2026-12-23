@@ -19,6 +19,7 @@ import { hasPermission, PERMISSIONS } from "@/lib/permissions/rbac";
 import { queryKeys } from "@/lib/query/query-keys";
 import { PolicyOutSchema, type PolicyOut } from "@/types/api/contracts";
 import { z } from "zod";
+import { apiPath } from "@/lib/api/path";
 
 export default function AdminPoliciesPage() {
   const queryClient = useQueryClient();
@@ -39,7 +40,7 @@ export default function AdminPoliciesPage() {
 
   const opMut = useMutation({
     mutationFn: ({ version, op }: { version: string; op: "simulate" | "shadow" | "approve" | "activate" }) =>
-      apiClient.post<PolicyOut>(`/v1/admin/policies/${version}:${op}`, {}, { schema: PolicyOutSchema }),
+      apiClient.post<PolicyOut>(apiPath`/v1/admin/policies/${version}:${op}`, {}, { schema: PolicyOutSchema }),
     onSuccess: async () => {
       setOpTarget(null);
       setOpError(null);

@@ -92,23 +92,23 @@ class JobQueueRepository(Protocol):
         ...
 
     async def reclaim_expired_leases(self, *, now: datetime) -> int:
-        """Reset RUNNING jobs whose lease expired back to QUEUED."""
+        """Requeue RUNNING jobs whose lease expired; jobs out of attempts go to DEAD."""
         ...
 
-    async def mark_job_succeeded(self, *, job_id: UUID, now: datetime) -> None:
-        """Transition claimed job to SUCCEEDED."""
+    async def mark_job_succeeded(self, *, job_id: UUID, worker_id: str, now: datetime) -> bool:
+        """Transition a job this worker still holds to SUCCEEDED; False if the lease was lost."""
         ...
 
     async def mark_job_failed(
         self,
         *,
         job_id: UUID,
+        worker_id: str,
         next_run_at: datetime | None,
-        terminal_dead: bool,
         error: str,
         now: datetime,
-    ) -> JobStatus:
-        """Schedule retry backoff or move job to DEAD after max_attempts."""
+    ) -> JobStatus | None:
+        """Requeue at `next_run_at`, or DEAD when it is None; None if this worker lost the lease."""
         ...
 
     async def relay_outbox(
@@ -122,7 +122,7 @@ class JobQueueRepository(Protocol):
         ...
 
     async def sweep_due_payments(self, *, now: datetime) -> int:
-        """Advance overdue DELAYED / AWAITING_TRUSTED_CONFIRMATION payments with effective_at = deadline."""
+        """Advance overdue DELAYED / AWAITING / UNDER_REVIEW payments with effective_at = deadline."""
         ...
 
     async def queue_depth(self) -> int:

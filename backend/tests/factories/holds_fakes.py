@@ -320,8 +320,8 @@ class InMemoryHoldsRepository:
             rel_reason = cmd.reason
         elif cmd.decision is HoldDecision.CONTINUE_AND_REPORT:
             tpl = "HOLD_DECISION_CONTINUED"
-            ref_date = at
             ncrp_at = at
+            ref_date = self._cfg.auto_release_reference(decision_at=at, ncrp_reported_at=ncrp_at)
             max_exp = cur.max_expiry_at or deadline(
                 cur.placed_at or at, self._cfg.max_hold_days, self._cfg.day_counting
             )

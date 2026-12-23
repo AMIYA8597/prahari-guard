@@ -103,6 +103,20 @@ class IdentifierRiskAggregate:
     reporting_banks: int
 
 
+def latest_signal_per_bank(signals: Sequence[SignalSample]) -> dict[UUID, SignalSample]:
+    """Each bank counts once, with its most recent signal: its current opinion of the identifier.
+
+    Without this, one bank re-reporting MULE_SUSPECT five times would escalate an identifier
+    to CONFIRMED_MULE on its own (P2 item 20). Ties keep the later entry in input order.
+    """
+    latest: dict[UUID, SignalSample] = {}
+    for sig in signals:
+        prev = latest.get(sig.reporting_tenant_id)
+        if prev is None or sig.created_at >= prev.created_at:
+            latest[sig.reporting_tenant_id] = sig
+    return latest
+
+
 def aggregate_identifier_risk(signals: Sequence[SignalSample]) -> IdentifierRiskAggregate:
     """Recompute risk level and score across all historical signals for one `net_id` (T-CON-03)."""
     if not signals:
@@ -112,10 +126,11 @@ def aggregate_identifier_risk(signals: Sequence[SignalSample]) -> IdentifierRisk
             reporting_banks=0,
         )
 
-    banks = {s.reporting_tenant_id for s in signals}
+    latest = latest_signal_per_bank(signals)
+    banks = set(latest)
     raw_total = Decimal("0.0000")
     released_count = 0
-    for sig in signals:
+    for sig in latest.values():
         delta = _SIGNAL_WEIGHTS[sig.signal]
         if sig.signal is ConsortiumSignal.RELEASED_GENUINE:
             released_count += 1

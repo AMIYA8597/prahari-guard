@@ -30,10 +30,12 @@ def designate_and_generate_mule_networks(
         m.is_mule_account = True
         m.mule_typology = typologies[i % len(typologies)]
         if m.mule_typology == "DORMANT_REACTIVATED":
-            m.is_dormant_candidate = True
+            m.is_dormant_candidate = True  # no activity in the 90 days before its burst
             m.account_age_days = max(m.account_age_days, 180)
         elif m.mule_typology in ("FAN_IN", "FAN_OUT"):
             m.account_age_days = int(rng.integers(5, 45))
+        # opened_at is what every feature (backend included) derives age from; keep them in sync.
+        m.opened_at = start_ts - timedelta(days=m.account_age_days)
 
     non_mules = [a for a in accounts if not a.is_mule_account]
     txns: list[dict[str, Any]] = []

@@ -19,6 +19,7 @@ from prahari.ports.auth import (
     ApiClientSummary,
     CreateApiClientCmd,
     IdempotencyAcquireCmd,
+    IdempotencyKeyRef,
     IdempotencyLookupResult,
     MembershipRecord,
     TenantSummaryRecord,
@@ -133,7 +134,9 @@ class FakeAuthRepository:
         tenant_id: UUID,
         client_id: UUID,
         revoked_at: datetime,
+        revoked_by: str,
     ) -> ApiClientSummary | None:
+        self.revoked_by = revoked_by  # last revoking principal, for assertions
         pair = self.clients.get(client_id)
         if pair is None:
             return None
@@ -221,6 +224,16 @@ class FakeIdempotencyStore:
     async def acquire(self, cmd: IdempotencyAcquireCmd) -> IdempotencyLookupResult:
         rec_key = (cmd.tenant_id, cmd.principal_id, cmd.key)
         existing = self.records.get(rec_key)
+        if existing is not None and (
+            existing["expires_at"] <= cmd.now
+            or (
+                existing["status"] == "IN_PROGRESS"
+                and cmd.in_progress_stale_before is not None
+                and existing["created_at"] < cmd.in_progress_stale_before
+                and existing["request_hash"] == cmd.request_hash
+            )
+        ):
+            existing = None
         if existing is None:
             self.records[rec_key] = {
                 "method": cmd.method,
@@ -244,15 +257,16 @@ class FakeIdempotencyStore:
         )
 
     async def complete(
-        self,
-        *,
-        tenant_id: UUID,
-        principal_id: str,
-        key: str,
-        response_status: int,
-        response_body: dict[str, Any],
+        self, ref: IdempotencyKeyRef, *, response_status: int, response_body: dict[str, Any]
     ) -> None:
-        rec = self.records[(tenant_id, principal_id, key)]
+        rec = self.records[(ref.tenant_id, ref.principal_id, ref.key)]
+        if rec["status"] != "IN_PROGRESS" or rec["request_hash"] != ref.request_hash:
+            return
         rec["status"] = "COMPLETED"
         rec["response_status"] = response_status
         rec["response_body"] = response_body
+
+    async def release(self, ref: IdempotencyKeyRef, *, now: datetime) -> None:
+        rec = self.records.get((ref.tenant_id, ref.principal_id, ref.key))
+        if rec is not None and rec["status"] == "IN_PROGRESS" and rec["request_hash"] == ref.request_hash:
+            rec["expires_at"] = now

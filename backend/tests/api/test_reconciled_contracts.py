@@ -37,6 +37,7 @@ from prahari.ports.trace import TraceRecord
 from tests.conftest import make_test_settings
 from tests.factories.auth_fakes import FakeAuthRepository, FakeIdempotencyStore, FakeNonceStore
 from tests.factories.cases_fakes import InMemoryCasesRepository
+from tests.factories.dashboard_fakes import InMemoryDashboardRepository
 from tests.factories.holds_fakes import InMemoryHoldsRepository
 from tests.factories.investigator_fakes import InMemoryInvestigatorRepository
 from tests.factories.payments_fakes import InMemoryPaymentsRepository
@@ -95,6 +96,7 @@ async def _seed_auth_principals(
                 display_name=name,
                 active=True,
                 created_at=now,
+                changed_by="test-admin",
             )
         )
     return (
@@ -255,6 +257,9 @@ async def _build_contract_app() -> dict[str, Any]:
     app.state.holds_repo = holds_repo
     app.state.trace_repo = trace_repo
     app.state.investigator_repo = inv_repo
+    app.state.dashboard_repo = InMemoryDashboardRepository(
+        cases_repo=cases_repo, holds_repo=holds_repo, payments_repo=payments_repo, trace_repo=trace_repo
+    )
 
     return {
         "app": app,
@@ -339,7 +344,7 @@ async def test_reconciled_alerts_cases_accounts_traces_summary_and_tenants() -> 
         r_dash = await client.get("/v1/dashboard/summary", headers=h_a)
         assert r_dash.status_code == 200
         dash = r_dash.json()
-        assert dash["mode"] == "simulated"
+        assert dash["mode"] == "in_memory"
         assert dash["open_cases"] >= 2
         assert dash["active_traces"] == 1
 

@@ -8,6 +8,7 @@ import ipaddress
 import json
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -41,6 +42,9 @@ def _parse_keyring(raw: str, field_name: str) -> dict[str, bytes]:
             raise TypeError(msg)
         out[kid] = _decode_b64_32(val, f"{field_name}[{kid}]")
     return out
+
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 class Settings(BaseSettings):
@@ -78,6 +82,9 @@ class Settings(BaseSettings):
     # Redis & feature store
     REDIS_URL: SecretStr | None = None
     REDIS_MAX_CONNECTIONS: int = Field(default=50, ge=2, le=500)
+    # An Idempotency-Key still IN_PROGRESS after this long is treated as abandoned
+    # (crashed or timed-out request) and may be taken over by a retry.
+    IDEMPOTENCY_IN_PROGRESS_LEASE_SECONDS: int = Field(default=120, ge=5, le=3600)
     FEATURE_STORE_IMPL: Literal["memory", "redis", "postgres", "resilient"] = "resilient"
     FEATURE_STORE_TIMEOUT_MS: int = Field(default=25, ge=5, le=500)
     # Budget for the concurrent Postgres reference-signal read (kept within SCORE_BUDGET_MS).
@@ -103,6 +110,10 @@ class Settings(BaseSettings):
     VAULT_NAMESPACE: str | None = None
     KMS_KEY_ID: str | None = None
     KMS_WRAPPED_KEYS_JSON: SecretStr | None = None
+    # Bank webhook endpoints as a JSON list of
+    # {"tenant_id", "tenant_code", "url", "secret_hex"} (secret >= 32 bytes).
+    # Unset means no bank receives webhooks; the worker records that explicitly.
+    WEBHOOK_ENDPOINTS_JSON: SecretStr | None = None
 
     # Env-backed crypto & signing keys (32-byte base64; required when KEY_PROVIDER=env)
     PII_ENCRYPTION_KEYS: SecretStr | None = None
@@ -119,6 +130,14 @@ class Settings(BaseSettings):
     RUN_INPROCESS_WORKER: bool = False
     WORKER_BATCH_SIZE: int = Field(default=20, ge=1, le=500)
     WORKER_POLL_INTERVAL_MS: int = Field(default=1000, ge=100, le=60000)
+    # Retention purge of operational rows by the worker (finished jobs, published outbox,
+    # expired idempotency keys, old nonces, expired revoked tokens). Audit/event tables are
+    # append-only and never purged.
+    RETENTION_JOBS_DAYS: int = Field(default=14, ge=1, le=3650)
+    RETENTION_OUTBOX_DAYS: int = Field(default=7, ge=1, le=3650)
+    RETENTION_NONCE_HOURS: int = Field(default=24, ge=1, le=720)
+    RETENTION_PURGE_BATCH: int = Field(default=5000, ge=100, le=100000)
+    RETENTION_PURGE_INTERVAL_SECONDS: int = Field(default=3600, ge=60, le=86400)
 
     # Rate limits & body limits
     RATE_LIMIT_PREAUTH_PER_SEC: int = Field(default=60, ge=1, le=5000)
@@ -134,6 +153,9 @@ class Settings(BaseSettings):
     PAYER_MODEL_PROVIDER: Literal["yaml", "onnx"] = "yaml"
     AI_MANIFEST_PATH: str | None = None
     DEMO_ALLOW_CLOCK_OFFSET: bool = False
+
+    # National cyber-fraud helpline quoted in customer scam warnings (config/notices/SCAM_WARNING_*).
+    CYBER_HELPLINE: str = Field(default="1930", min_length=3, max_length=20)
 
     # Evidence storage & ClamAV (clamd) malware scanner
     EVIDENCE_STORAGE_ROOT: str = "var/evidence_store"
@@ -227,6 +249,18 @@ class Settings(BaseSettings):
                 raise ValueError(msg)
         if self.PUBLIC_BASE_URL.startswith("http://"):
             msg = "PUBLIC_BASE_URL must use https:// when ENV=prod"
+            raise ValueError(msg)
+        # JWT verification keys fetched over plain HTTP could be swapped by anyone on the path;
+        # only a same-host (loopback) endpoint is exempt, since it never crosses a network.
+        for name in ("SUPABASE_URL", "SUPABASE_JWKS_URL", "SUPABASE_JWT_ISSUER"):
+            val = (getattr(self, name) or "").strip()
+            if val.startswith("http://") and urlparse(val).hostname not in _LOOPBACK_HOSTS:
+                msg = f"{name} must use https:// when ENV=prod"
+                raise ValueError(msg)
+        # The default trusts every private range, so any peer on the same network could forge
+        # X-Forwarded-For/-Proto (bypassing IP allowlists, per-IP limits and HTTPS checks).
+        if "TRUSTED_PROXY_CIDRS" not in self.model_fields_set:
+            msg = "ENV=prod requires TRUSTED_PROXY_CIDRS to be set explicitly to the real proxy addresses"
             raise ValueError(msg)
 
     @model_validator(mode="after")

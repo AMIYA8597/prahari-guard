@@ -105,6 +105,10 @@ def main() -> int:
     db_url = (os.environ.get("TEST_DATABASE_URL") or DEFAULT_LOCAL_ADMIN_DB).replace(
         "postgresql+asyncpg://", "postgresql://"
     )
+    db_host = (urlparse(db_url).hostname or "").lower()
+    if db_host not in LOCAL_HOSTS:
+        sys.stderr.write(f"Refusing to write memberships to non-local database host {db_host!r}.\n")
+        return 2
     asyncio.run(
         _ensure_users_and_memberships(
             supabase_url=supabase_url,

@@ -55,6 +55,10 @@ class LocalQuarantinedEvidenceStore(EvidenceBlobStorePort):
         path = self._resolve_key(self._quarantine_dir, tenant_id, file_id)
         await asyncio.to_thread(self._unlink_if_exists, path)
 
+    async def delete_approved(self, *, tenant_id: UUID, file_id: UUID) -> None:
+        path = self._resolve_key(self._approved_dir, tenant_id, file_id)
+        await asyncio.to_thread(self._unlink_if_exists, path)
+
     @staticmethod
     def _write_bytes(path: Path, payload: bytes) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,6 +67,8 @@ class LocalQuarantinedEvidenceStore(EvidenceBlobStorePort):
     @staticmethod
     def _move_file(src: Path, dst: Path) -> None:
         if not src.exists():
+            if dst.exists():
+                return  # already promoted by an earlier attempt whose DB update did not commit
             msg = "Quarantined evidence blob missing"
             raise NotFoundError(msg)
         dst.parent.mkdir(parents=True, exist_ok=True)

@@ -1,21 +1,9 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import { AuthProvider } from "@/lib/auth/auth-context";
 import { QueryProvider } from "@/lib/query/provider";
 import "./globals.css";
-
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-sans",
-  display: "swap",
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-mono",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: "PRAHARI — Financial Fraud & Mule Intelligence Console",
@@ -23,9 +11,12 @@ export const metadata: Metadata = {
     "AI-powered APP scam prevention, mule-account graph intelligence, golden-hour fund tracing, and RBI draft SOP operations console (synthetic demonstration environment).",
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  // Reading request headers makes every page dynamically rendered, which the per-request
+  // CSP nonce (src/proxy.ts) requires: a prerendered page would ship scripts without it.
+  await headers();
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <body className="min-h-screen font-sans antialiased">
         <QueryProvider>
           <AuthProvider>{children}</AuthProvider>

@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import datetime
+from time import perf_counter
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, insert, select, text, update
+from sqlalchemy import and_, insert, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from prahari.adapters.config_files import default_sop_config
@@ -57,6 +58,9 @@ from prahari.ports.trace import (
 )
 
 _MAX_GRAPH_NODES = 200
+# Hard ceiling on transaction rows prefetched for one trace; beyond it the trace is marked
+# truncated instead of loading an unbounded slice of the network ledger into memory.
+_MAX_TRACE_PREFETCH_ROWS = 50_000
 _MAX_GRAPH_EDGES = 400
 
 
@@ -198,10 +202,19 @@ class PostgresTraceRepository:
     async def execute_trace(self, *, trace_id: UUID, now: datetime) -> TraceRecord:
         now_utc = ensure_utc(now)
         async with network_tx(self._engine) as conn:
-            tr = (await conn.execute(select(tables.traces).where(tables.traces.c.id == trace_id))).first()
+            # Row lock serialises duplicate deliveries of the same trace job; a trace that
+            # already finished is returned as-is so a retried job never writes a second set
+            # of recommendations.
+            tr = (
+                await conn.execute(
+                    select(tables.traces).where(tables.traces.c.id == trace_id).with_for_update()
+                )
+            ).first()
             if tr is None:
                 msg = "Trace not found"
                 raise NotFoundError(msg)
+            if tr.status == TraceStatus.DONE.value:
+                return _row_to_trace(tr)
             await conn.execute(
                 text("select set_config('app.tenant_id', :tid, true)"),
                 {"tid": str(tr.requested_by_tenant_id)},
@@ -239,58 +252,9 @@ class PostgresTraceRepository:
                 for r in seed_rows
             ]
 
-            earliest = min((s.at for s in seeds), default=now_utc - timedelta(hours=72))
-            txn_rows = (
-                await conn.execute(
-                    select(tables.transactions)
-                    .where(
-                        tables.transactions.c.occurred_at >= earliest,
-                        tables.transactions.c.occurred_at <= now_utc,
-                        tables.transactions.c.status == TxnStatus.COMPLETED.value,
-                    )
-                    .order_by(tables.transactions.c.occurred_at.asc())
-                )
-            ).all()
-            acct_rows = (
-                await conn.execute(
-                    select(tables.accounts.c.id, tables.accounts.c.tenant_id, tables.accounts.c.balance_paise)
-                )
-            ).all()
-
-            credit_by_rrn: dict[str, AccountKey] = {
-                str(r.rrn): AccountKey(tenant_id=r.tenant_id, account_id=r.account_id)
-                for r in txn_rows
-                if r.direction == TxnDirection.CREDIT.value and r.rrn is not None
-            }
-            debits_by_account: dict[tuple[UUID, UUID], list[DebitRecord]] = {}
-            counterparties_by_txn: dict[UUID, AccountKey] = {}
-            for r in txn_rows:
-                if r.direction != TxnDirection.DEBIT.value:
-                    continue
-                acct_key = AccountKey(tenant_id=r.tenant_id, account_id=r.account_id)
-                debits_by_account.setdefault((r.tenant_id, r.account_id), []).append(
-                    DebitRecord(
-                        txn_id=r.id,
-                        account=acct_key,
-                        at=ensure_utc(r.occurred_at),
-                        amount_paise=int(r.amount_paise),
-                        rail=PaymentRail(r.rail),
-                        balance_after_paise=(
-                            int(r.balance_after_paise) if r.balance_after_paise is not None else None
-                        ),
-                        rrn=r.rrn,
-                    )
-                )
-                if r.rrn is not None and (cp := credit_by_rrn.get(str(r.rrn))) is not None:
-                    counterparties_by_txn[r.id] = cp
-
-            balances = {(r.tenant_id, r.id): int(r.balance_paise) for r in acct_rows}
-            ledger = _PrefetchedNetworkLedger(
-                debits_by_account=debits_by_account,
-                counterparties_by_txn=counterparties_by_txn,
-                balances=balances,
-            )
             params = TraceParams(now=now_utc, min_hold_paise=self._cfg.min_amount_paise)
+            ledger, prefetch_truncated = await _prefetch_reachable_ledger(conn, seeds, params)
+            started = perf_counter()
             result = await asyncio.to_thread(
                 run_trace,
                 seeds,
@@ -299,7 +263,7 @@ class PostgresTraceRepository:
                 ledger=ledger,
             )
 
-            TRACE_DURATION_SECONDS.observe(0.01)
+            TRACE_DURATION_SECONDS.observe(perf_counter() - started)
             for rec in result.recommendations:
                 await conn.execute(
                     insert(tables.trace_recommendations).values(
@@ -331,7 +295,7 @@ class PostgresTraceRepository:
                     .values(
                         status=TraceStatus.DONE.value,
                         finished_at=now_utc,
-                        truncated=result.truncated,
+                        truncated=result.truncated or prefetch_truncated,
                         total_seed_paise=result.total_seed_paise,
                         total_recoverable_paise=result.total_recoverable_paise,
                         total_exited_paise=result.exited_paise,
@@ -415,10 +379,14 @@ class PostgresTraceRepository:
         async with tenant_tx(self._engine, actor.tenant_id) as conn:
             cur = (
                 await conn.execute(
-                    select(tables.trace_recommendations).where(
+                    select(tables.trace_recommendations)
+                    .where(
                         tables.trace_recommendations.c.tenant_id == actor.tenant_id,
                         tables.trace_recommendations.c.id == rec_id,
                     )
+                    # Accept/reject decide from this status; lock so two analysts cannot both
+                    # act on the same PENDING recommendation (duplicate holds).
+                    .with_for_update()
                 )
             ).first()
             if cur is None:
@@ -488,7 +456,10 @@ class PostgresTraceRepository:
             upd = (
                 await conn.execute(
                     update(tables.trace_recommendations)
-                    .where(tables.trace_recommendations.c.id == rec_id)
+                    .where(
+                        tables.trace_recommendations.c.tenant_id == actor.tenant_id,
+                        tables.trace_recommendations.c.id == rec_id,
+                    )
                     .values(status=RecommendationStatus.ACCEPTED.value, hold_id=hold_id)
                     .returning(tables.trace_recommendations)
                 )
@@ -521,10 +492,14 @@ class PostgresTraceRepository:
         async with tenant_tx(self._engine, actor.tenant_id) as conn:
             cur = (
                 await conn.execute(
-                    select(tables.trace_recommendations).where(
+                    select(tables.trace_recommendations)
+                    .where(
                         tables.trace_recommendations.c.tenant_id == actor.tenant_id,
                         tables.trace_recommendations.c.id == rec_id,
                     )
+                    # Accept/reject decide from this status; lock so two analysts cannot both
+                    # act on the same PENDING recommendation (duplicate holds).
+                    .with_for_update()
                 )
             ).first()
             if cur is None:
@@ -536,7 +511,10 @@ class PostgresTraceRepository:
             upd = (
                 await conn.execute(
                     update(tables.trace_recommendations)
-                    .where(tables.trace_recommendations.c.id == rec_id)
+                    .where(
+                        tables.trace_recommendations.c.tenant_id == actor.tenant_id,
+                        tables.trace_recommendations.c.id == rec_id,
+                    )
                     .values(status=RecommendationStatus.REJECTED.value)
                     .returning(tables.trace_recommendations)
                 )
@@ -764,3 +742,120 @@ def _row_to_rec(r: Any) -> TraceRecommendationRecord:
         hold_id=r.hold_id,
         created_at=ensure_utc(r.created_at),
     )
+
+
+async def _prefetch_reachable_ledger(
+    conn: Any, seeds: Sequence[SeedCredit], params: TraceParams
+) -> tuple[_PrefetchedNetworkLedger, bool]:
+    """Load only the part of the network ledger the trace can reach.
+
+    Expands hop by hop from the seed accounts: each round loads the completed debits of the
+    current frontier inside the trace window, then the matching credits (by RRN) that name the
+    next frontier. Stops at `max_hops`, `max_nodes`, or `_MAX_TRACE_PREFETCH_ROWS` rows; the
+    second return value is True when a limit cut the expansion short.
+    """
+    if not seeds:
+        return _PrefetchedNetworkLedger(debits_by_account={}, counterparties_by_txn={}, balances={}), False
+    earliest = min(s.at for s in seeds)
+    # Each hop may move funds up to `window` after they arrived (see domain.trace horizon), so
+    # the reachable horizon is the latest seed plus one window per hop, capped at now.
+    window_end = min(params.now, max(s.at for s in seeds) + params.window * (params.max_hops + 1))
+    txns = tables.transactions.c
+    debits_by_account: dict[tuple[UUID, UUID], list[DebitRecord]] = {}
+    counterparties_by_txn: dict[UUID, AccountKey] = {}
+    seen: set[tuple[UUID, UUID]] = {(s.account.tenant_id, s.account.account_id) for s in seeds}
+    frontier = set(seen)
+    rows_loaded = 0
+    truncated = False
+    for _hop in range(params.max_hops + 1):
+        if not frontier:
+            break
+        remaining = _MAX_TRACE_PREFETCH_ROWS - rows_loaded
+        debit_rows = (
+            await conn.execute(
+                select(
+                    txns.id,
+                    txns.tenant_id,
+                    txns.account_id,
+                    txns.occurred_at,
+                    txns.amount_paise,
+                    txns.rail,
+                    txns.balance_after_paise,
+                    txns.rrn,
+                )
+                .where(
+                    tuple_(txns.tenant_id, txns.account_id).in_(sorted(frontier)),
+                    txns.direction == TxnDirection.DEBIT.value,
+                    txns.status == TxnStatus.COMPLETED.value,
+                    txns.occurred_at >= earliest,
+                    txns.occurred_at <= window_end,
+                )
+                .order_by(txns.occurred_at.asc())
+                .limit(remaining + 1)
+            )
+        ).all()
+        if len(debit_rows) > remaining:
+            debit_rows = debit_rows[:remaining]
+            truncated = True
+        rows_loaded += len(debit_rows)
+        for r in debit_rows:
+            debits_by_account.setdefault((r.tenant_id, r.account_id), []).append(
+                DebitRecord(
+                    txn_id=r.id,
+                    account=AccountKey(tenant_id=r.tenant_id, account_id=r.account_id),
+                    at=ensure_utc(r.occurred_at),
+                    amount_paise=int(r.amount_paise),
+                    rail=PaymentRail(r.rail),
+                    balance_after_paise=(
+                        int(r.balance_after_paise) if r.balance_after_paise is not None else None
+                    ),
+                    rrn=r.rrn,
+                )
+            )
+        debit_by_rrn = {str(r.rrn): r.id for r in debit_rows if r.rrn is not None}
+        next_frontier: set[tuple[UUID, UUID]] = set()
+        if debit_by_rrn:
+            credit_rows = (
+                await conn.execute(
+                    select(txns.tenant_id, txns.account_id, txns.rrn).where(
+                        txns.rrn.in_(sorted(debit_by_rrn)),
+                        txns.direction == TxnDirection.CREDIT.value,
+                        txns.status == TxnStatus.COMPLETED.value,
+                        txns.occurred_at >= earliest,
+                        txns.occurred_at <= window_end,
+                    )
+                )
+            ).all()
+            rows_loaded += len(credit_rows)
+            for c in credit_rows:
+                counterparties_by_txn[debit_by_rrn[str(c.rrn)]] = AccountKey(
+                    tenant_id=c.tenant_id, account_id=c.account_id
+                )
+                key = (c.tenant_id, c.account_id)
+                if key not in seen:
+                    next_frontier.add(key)
+        if truncated or rows_loaded >= _MAX_TRACE_PREFETCH_ROWS:
+            truncated = True
+            break
+        if len(seen) + len(next_frontier) > params.max_nodes:
+            truncated = True
+            next_frontier = set(sorted(next_frontier)[: max(params.max_nodes - len(seen), 0)])
+        seen |= next_frontier
+        frontier = next_frontier
+    acct = tables.accounts.c
+    balances: dict[tuple[UUID, UUID], int] = {}
+    if seen:
+        acct_rows = (
+            await conn.execute(
+                select(acct.id, acct.tenant_id, acct.balance_paise).where(
+                    tuple_(acct.tenant_id, acct.id).in_(sorted(seen))
+                )
+            )
+        ).all()
+        balances = {(r.tenant_id, r.id): int(r.balance_paise) for r in acct_rows}
+    ledger = _PrefetchedNetworkLedger(
+        debits_by_account=debits_by_account,
+        counterparties_by_txn=counterparties_by_txn,
+        balances=balances,
+    )
+    return ledger, truncated

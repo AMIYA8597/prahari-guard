@@ -30,10 +30,12 @@ import { formatPaiseToInr } from "@/lib/formatters/money";
 import { shortId } from "@/lib/formatters/identifiers";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions/rbac";
 import { queryKeys } from "@/lib/query/query-keys";
+import { formatKpiCount } from "@/lib/utils/kpi";
 import { usePrefersReducedMotion } from "@/lib/utils/reduced-motion";
 import {
   AlertListOutSchema,
   CaseListOutSchema,
+  DashboardSummaryOutSchema,
   HealthReadySchema,
   HoldListOutSchema,
   PaymentDecisionListOutSchema,
@@ -41,6 +43,7 @@ import {
   SopMisOutSchema,
   type AlertListOut,
   type CaseListOut,
+  type DashboardSummaryOut,
   type HealthReady,
   type HoldListOut,
   type PaymentDecisionListOut,
@@ -82,6 +85,15 @@ export default function DashboardPage() {
     queryFn: () => apiClient.get<HealthReady>("/health/ready", { schema: HealthReadySchema }),
     staleTime: 60_000,
   });
+
+  // Exact tenant-scoped counts; the server only fills sections the caller may read.
+  const summaryQ = useQuery({
+    queryKey: queryKeys.dashboardSummary(),
+    queryFn: () =>
+      apiClient.get<DashboardSummaryOut>("/v1/dashboard/summary", { schema: DashboardSummaryOutSchema }),
+    staleTime: 30_000,
+  });
+  const summary = summaryQ.data;
 
   const alertsQ = useQuery({
     queryKey: queryKeys.alerts({ scope: "dashboard", limit: 50 }),
@@ -202,6 +214,7 @@ export default function DashboardPage() {
     (canCases && casesQ.isLoading) ||
     (canHolds && holdsQ.isLoading);
 
+  // A failed summary is not fatal: the cards fall back to page counts marked with "+".
   const firstError = alertsQ.error ?? paymentsQ.error ?? casesQ.error ?? holdsQ.error;
 
   return (
@@ -264,12 +277,11 @@ export default function DashboardPage() {
                     <span className="text-xs font-medium text-[var(--ink-muted)]">Open Alerts</span>
                     <ShieldAlert className="h-4 w-4 text-orange-600" aria-hidden="true" />
                   </div>
-                  <p className="mt-2 text-2xl font-bold tabular-nums">
-                    {openAlerts.length}
-                    {alertsQ.data?.has_more ? "+" : ""}
+                  <p className="mt-2 text-2xl font-bold tabular-nums" data-testid="kpi-open-alerts">
+                    {formatKpiCount(summary?.open_alerts, openAlerts.length, alertsQ.data?.has_more)}
                   </p>
                   <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                    {criticalAlerts.length} high/critical requiring triage
+                    {criticalAlerts.length} high/critical in the latest {alertsQ.data?.items.length ?? 0}
                   </p>
                 </CardContent>
               </Card>
@@ -279,15 +291,19 @@ export default function DashboardPage() {
               <Card>
                 <CardContent className="p-4">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-[var(--ink-muted)]">High-Risk Payments</span>
+                    <span className="text-xs font-medium text-[var(--ink-muted)]">Payments Under Review</span>
                     <Activity className="h-4 w-4 text-[var(--brand-cyan)]" aria-hidden="true" />
                   </div>
-                  <p className="mt-2 text-2xl font-bold tabular-nums">
-                    {highRiskPayments.length}
-                    {paymentsQ.data?.has_more ? "+" : ""}
+                  <p className="mt-2 text-2xl font-bold tabular-nums" data-testid="kpi-review-payments">
+                    {formatKpiCount(
+                      summary?.review_decisions,
+                      payments.filter((p) => p.state === "UNDER_REVIEW").length,
+                      paymentsQ.data?.has_more,
+                    )}
                   </p>
                   <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                    {degradedPayments.length} degraded fallback assessments
+                    {highRiskPayments.length} high-risk, {degradedPayments.length} degraded in the latest{" "}
+                    {payments.length}
                   </p>
                 </CardContent>
               </Card>
@@ -300,12 +316,13 @@ export default function DashboardPage() {
                     <span className="text-xs font-medium text-[var(--ink-muted)]">Active Investigations</span>
                     <FolderSearch className="h-4 w-4 text-[var(--brand-teal)]" aria-hidden="true" />
                   </div>
-                  <p className="mt-2 text-2xl font-bold tabular-nums">
-                    {activeCases.length}
-                    {casesQ.data?.has_more ? "+" : ""}
+                  <p className="mt-2 text-2xl font-bold tabular-nums" data-testid="kpi-open-cases">
+                    {formatKpiCount(summary?.open_cases, activeCases.length, casesQ.data?.has_more)}
                   </p>
                   <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                    Total cases in page: {cases.length}
+                    {summary
+                      ? `${summary.quarantined_evidence} evidence files in quarantine`
+                      : `Total cases in page: ${cases.length}`}
                   </p>
                 </CardContent>
               </Card>
@@ -323,12 +340,14 @@ export default function DashboardPage() {
                   <p className="mt-2 text-2xl font-bold tabular-nums">
                     {misQ.data
                       ? formatPaiseToInr(misQ.data.active_amount_held_paise, true)
-                      : `${pendingHolds.length}${holdsQ.data?.has_more ? "+" : ""}`}
+                      : formatKpiCount(summary?.proposed_holds, pendingHolds.length, holdsQ.data?.has_more)}
                   </p>
                   <p className="mt-1 text-xs text-[var(--ink-muted)]">
                     {misQ.data
                       ? `${misQ.data.proposed_count + misQ.data.pending_second_approval_count} pending, ${misQ.data.open_breaches_count} open breaches`
-                      : `${holds.length} holds in current page`}
+                      : summary
+                        ? `${summary.approved_holds} approved holds active`
+                        : `${holds.length} holds in current page`}
                   </p>
                 </CardContent>
               </Card>

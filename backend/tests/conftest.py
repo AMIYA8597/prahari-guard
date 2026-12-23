@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
+from prahari.core.crypto import AesGcmKeyring
 from prahari.settings import Settings
 
 
@@ -21,6 +22,8 @@ def make_test_settings(**overrides: Any) -> Settings:
     defaults: dict[str, Any] = {
         "ENV": "test",
         "LOG_LEVEL": "INFO",
+        # Explicit, as ENV=prod requires (same ranges as the dev default).
+        "TRUSTED_PROXY_CIDRS": "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
         "PII_ENCRYPTION_KEYS": SecretStr(json.dumps({"k1": _b64_key(1), "k2": _b64_key(2)})),
         "PII_ACTIVE_KID": "k1",
         "BLIND_INDEX_KEY": SecretStr(_b64_key(3)),
@@ -41,3 +44,9 @@ def make_test_settings(**overrides: Any) -> Settings:
 @pytest.fixture
 def test_settings() -> Settings:
     return make_test_settings()
+
+
+def make_test_keyring() -> AesGcmKeyring:
+    """PII keyring built from the deterministic test settings."""
+    s = make_test_settings()
+    return AesGcmKeyring(s.pii_keys, s.PII_ACTIVE_KID)

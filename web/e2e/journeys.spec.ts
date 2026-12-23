@@ -26,6 +26,11 @@ test.describe("PRAHARI E2E Journeys A-F, Responsive & Accessibility", () => {
     page,
   }) => {
     const meta = await fetchMeta();
+    const dashboardResponse = await page.request.get("http://127.0.0.1:8010/v1/dashboard/summary", {
+      headers: { Authorization: `Bearer ${meta.tokens.analyst_prba}` },
+    });
+    expect(dashboardResponse.status()).toBe(200);
+    expect((await dashboardResponse.json()).mode).toBe("in_memory");
     await signInWithJwt(page, meta.tokens.analyst_prba!, "PRBA");
 
     await expect(page.getByRole("heading", { name: "Operational Command Centre" })).toBeVisible();
@@ -73,6 +78,10 @@ test.describe("PRAHARI E2E Journeys A-F, Responsive & Accessibility", () => {
 
     await page.goto("/dashboard/accounts");
     await expect(page.getByRole("heading", { name: "Account Intelligence & Mule Monitoring" })).toBeVisible();
+    // Directory rows come from GET /v1/accounts (seeded synthetic accounts), not from alert/case discovery.
+    await expect(
+      page.getByRole("region", { name: "Account directory" }).getByRole("link", { name: /Mule Profile/ }).first(),
+    ).toBeVisible();
 
     await page.goto(`/dashboard/investigations/${meta.ids.case_a}`);
     await page.getByRole("tab", { name: /Evidence Files/ }).click();

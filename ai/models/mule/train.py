@@ -12,6 +12,7 @@ import pandas as pd
 
 from ai.calibration.calibrator import ProbabilityCalibrator, fit_and_compare_calibrators
 from ai.config_loader import ensure_ai_directories, load_ai_config
+from ai.evaluation.leakage_checks import check_mule_training_integrity
 from ai.evaluation.metrics import compute_classification_metrics
 from ai.evaluation.threshold_analysis import select_threshold_profiles
 from ai.features.mule.builder import build_mule_feature_dataset
@@ -20,7 +21,13 @@ from ai.models.baselines.logistic_regression import LogisticRegressionBaseline
 from ai.models.baselines.rules_baseline import MuleRulesBaseline
 from ai.models.mule.evaluate import evaluate_mule_test_split
 from ai.models.mule.model import MuleXGBoostModel, extract_mule_feature_matrix
-from ai.reproducibility import AI_ROOT, get_git_commit_sha, log_mlflow_experiment, set_global_seed
+from ai.reproducibility import (
+    AI_ROOT,
+    get_git_commit_sha,
+    log_mlflow_experiment,
+    portable_artifact_ref,
+    set_global_seed,
+)
 from ai.schemas.model_schema import ModelManifest
 from ai.simulation.scamworld.generator import ScamWorldConfig, generate_scamworld_dataset
 
@@ -33,6 +40,16 @@ class MuleTabularTrainingResult:
     baseline_ladder: dict[str, dict[str, Any]]
     test_evaluation: dict[str, Any]
     split_frames: dict[str, pd.DataFrame]
+
+
+def mule_split_cutoffs(start_ts: datetime, num_days: int) -> dict[str, datetime]:
+    """Point-in-time cutoff per split; strictly increasing train < val < cal < test."""
+    return {
+        "train": start_ts + timedelta(days=max(6, int(num_days * 0.65))),
+        "val": start_ts + timedelta(days=max(8, int(num_days * 0.80))),
+        "cal": start_ts + timedelta(days=max(9, int(num_days * 0.90))),
+        "test": start_ts + timedelta(days=num_days),
+    }
 
 
 def build_entity_disjoint_temporal_mule_splits(
@@ -73,12 +90,7 @@ def build_entity_disjoint_temporal_mule_splits(
         "cal": np.concatenate([m_ca, l_ca]),
         "test": np.concatenate([m_te, l_te]),
     }
-    cutoffs = {
-        "train": start_ts + timedelta(days=max(6, int(num_days * 0.65))),
-        "val": start_ts + timedelta(days=max(8, int(num_days * 0.80))),
-        "cal": start_ts + timedelta(days=max(9, int(num_days * 0.90))),
-        "test": start_ts + timedelta(days=num_days),
-    }
+    cutoffs = mule_split_cutoffs(start_ts, num_days)
 
     frames: dict[str, pd.DataFrame] = {}
     for split_name, idxs in split_indices.items():
@@ -172,7 +184,9 @@ def run_mule_tabular_training_pipeline(
         msg = "No candidate XGBoost model trained"
         raise RuntimeError(msg)
 
+    # Selection is out-of-fold on `cal`; reported Brier/ECE are on `val`, which the calibrator never saw.
     cal_path = art_root / "calibrators" / f"{model_version}_calibrator.json"
+    raw_val = best_model.predict_proba(x_val)
     calibrator, cal_meta, cal_cmp = fit_and_compare_calibrators(
         raw_cal=best_model.predict_proba(x_cal),
         y_cal=y_cal,
@@ -180,8 +194,12 @@ def run_mule_tabular_training_pipeline(
         dataset_version=ds.config.version,
         calibrator_version=f"{model_version}-cal-1",
         save_path=cal_path,
+        raw_holdout=raw_val,
+        y_holdout=y_val,
+        holdout_name="val",
+        seed=seed,
     )
-    cal_val = calibrator.predict_proba(best_model.predict_proba(x_val))
+    cal_val = calibrator.predict_proba(raw_val)
     cal_test = calibrator.predict_proba(best_model.predict_proba(x_test))
 
     thresholds = select_threshold_profiles(y_val, cal_val, alert_budget_frac=0.05, max_fp_per_1k=10.0)
@@ -197,6 +215,15 @@ def run_mule_tabular_training_pipeline(
     model_path = art_root / "models" / f"{model_version}.xgb.json"
     _, model_sha = best_model.save(model_path)
 
+    leakage_report = check_mule_training_integrity(
+        split_frames=splits,
+        cutoffs=mule_split_cutoffs(ds.config.start_ts, num_days),
+        feature_columns=MULE_MODEL_TABULAR_FEATURES,
+        txns_df=ds.transactions_df,
+        accounts_df=ds.accounts_df,
+        rels_df=ds.relationships_df,
+    )
+
     manifest = ModelManifest(
         model_name="payee_mule_risk",
         model_version=model_version,
@@ -211,9 +238,10 @@ def run_mule_tabular_training_pipeline(
         metrics={k: float(v) for k, v in test_eval["metrics"].items() if isinstance(v, int | float)},
         calibration=cal_meta,
         thresholds=thresholds,
-        artifact_path=str(model_path),
+        artifact_path=portable_artifact_ref(model_path),
         artifact_sha256=model_sha,
-        leakage_checks_passed=True,
+        leakage_checks_passed=bool(leakage_report["passed"]),
+        leakage_report=leakage_report,
         model_card_path="docs/MODEL_CARD.md",
         approval_state="CALIBRATED",
     )

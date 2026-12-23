@@ -541,3 +541,28 @@ async def test_models_app_config_and_consortium_signal_rls(db_as: Any) -> None:
                 )
         finally:
             await sp3.rollback()
+
+
+async def test_cross_tenant_links_are_rejected_by_composite_foreign_keys(db_as: Any) -> None:
+    """A tenant-B row may not reference tenant A's customer, even as a superuser bypassing RLS."""
+    async with db_as("postgres") as conn:
+        rows_a = await insert_tenant_fixture_bundle(conn, SEED_TENANT_PRBA, seed=707)
+        rows_b = await insert_tenant_fixture_bundle(conn, SEED_TENANT_PRBB, seed=708)
+        foreign_customer = rows_a["customers"]["id"]
+        sp = await conn.begin_nested()
+        try:
+            with pytest.raises(DBAPIError, match="same_tenant_fk"):
+                await conn.execute(
+                    update(tables.accounts)
+                    .where(tables.accounts.c.id == rows_b["accounts"]["id"])
+                    .values(customer_id=foreign_customer)
+                )
+        finally:
+            await sp.rollback()
+        # Same-tenant links still work.
+        res = await conn.execute(
+            update(tables.accounts)
+            .where(tables.accounts.c.id == rows_b["accounts"]["id"])
+            .values(customer_id=rows_b["customers"]["id"])
+        )
+        assert res.rowcount == 1

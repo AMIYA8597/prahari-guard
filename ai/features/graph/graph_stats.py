@@ -17,8 +17,14 @@ def compute_graph_statistics(
     rels_df: pd.DataFrame,
     cutoff_ts: datetime,
     max_two_hop_neighbors: int = 200,
+    status_accounts_df: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Compute bounded structural graph statistics strictly for edges at or before `cutoff_ts`."""
+    """Compute bounded structural graph statistics strictly for edges at or before `cutoff_ts`.
+
+    Rows are produced for ``accounts_df``. Prior suspicious neighbours are looked up in
+    ``status_accounts_df`` (default: ``accounts_df``) so that a split's accounts see every
+    neighbour whose status was observed before the cutoff, not only neighbours in the same split.
+    """
     ts_c = pd.Timestamp(cutoff_ts)
     cutoff = pd.Timestamp(cutoff_ts, tz="UTC") if ts_c.tz is None else ts_c
     eligible_txns = txns_df[txns_df["event_ts"] <= cutoff]
@@ -61,19 +67,21 @@ def compute_graph_statistics(
 
     # Prior observed suspicious accounts STRICTLY observed before cutoff_ts (zero label leakage!)
     prior_suspects: set[str] = set()
-    if "observed_status" in accounts_df.columns and "observed_at" in accounts_df.columns:
+    status_df = accounts_df if status_accounts_df is None else status_accounts_df
+    if "observed_status" in status_df.columns and "observed_at" in status_df.columns:
         mask = (
-            accounts_df["observed_status"].isin(["CONFIRMED_MULE", "SUSPECTED"])
-            & accounts_df["observed_at"].notna()
-            & (accounts_df["observed_at"] <= cutoff)
+            status_df["observed_status"].isin(["CONFIRMED_MULE", "SUSPECTED"])
+            & status_df["observed_at"].notna()
+            & (status_df["observed_at"] <= cutoff)
         )
-        prior_suspects = set(accounts_df.loc[mask, "account_ref"].astype(str))
+        prior_suspects = set(status_df.loc[mask, "account_ref"].astype(str))
 
     rows: list[dict[str, Any]] = []
     for acct_ref in accounts_df["account_ref"].astype(str):
         one_hop = in_nbrs[acct_ref] | out_nbrs[acct_ref]
         two_hop: set[str] = set(one_hop)
-        for nbr in list(one_hop)[:50]:
+        # Sorted: set order of str depends on PYTHONHASHSEED, which made two-hop reach vary per run.
+        for nbr in sorted(one_hop)[:50]:
             two_hop.update(in_nbrs[nbr])
             two_hop.update(out_nbrs[nbr])
             if len(two_hop) >= max_two_hop_neighbors:

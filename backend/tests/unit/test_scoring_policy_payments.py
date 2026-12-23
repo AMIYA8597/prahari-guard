@@ -493,3 +493,46 @@ def test_payment_state_machine_full_branches() -> None:
                 True,
             )
         )
+
+
+def test_under_review_expires_fail_closed_after_review_sla() -> None:
+    """P0: an unreviewed payment is never auto-approved; past the review SLA it expires."""
+    decided = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    due = decided + timedelta(hours=2)
+    with pytest.raises(InvalidStateTransitionError):
+        apply_payment_transition(
+            PaymentTransitionInput(
+                current_state=PaymentState.UNDER_REVIEW,
+                event=PaymentEvent.DEADLINE_EXPIRE,
+                now=due - timedelta(seconds=1),
+                release_at=None,
+                confirm_expires_at=None,
+                has_delay_obligation=False,
+                review_due_at=due,
+            )
+        )
+    with pytest.raises(InvalidStateTransitionError):
+        apply_payment_transition(
+            PaymentTransitionInput(
+                current_state=PaymentState.UNDER_REVIEW,
+                event=PaymentEvent.DEADLINE_EXPIRE,
+                now=due,
+                release_at=None,
+                confirm_expires_at=None,
+                has_delay_obligation=False,
+                review_due_at=None,
+            )
+        )
+    res = apply_payment_transition(
+        PaymentTransitionInput(
+            current_state=PaymentState.UNDER_REVIEW,
+            event=PaymentEvent.DEADLINE_EXPIRE,
+            now=due,
+            release_at=None,
+            confirm_expires_at=None,
+            has_delay_obligation=False,
+            review_due_at=due,
+        )
+    )
+    assert res.to_state is PaymentState.EXPIRED
+    assert res.next_deadline_at is None

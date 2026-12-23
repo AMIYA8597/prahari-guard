@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from datetime import datetime
 from uuid import UUID
 
@@ -32,6 +33,21 @@ class CreateApiClientRequest(BaseModel):
     scopes: list[str] = Field(min_length=1, max_length=40)
     allowed_ips: list[str] | None = Field(default=None, max_length=20)
     environment: str = Field(default="test", pattern=r"^(live|test)$")
+
+    @field_validator("allowed_ips")
+    @classmethod
+    def _valid_cidrs(cls, v: list[str] | None) -> list[str] | None:
+        # Reject bad CIDRs with a 422 here instead of a database error (500) later.
+        if v is None:
+            return None
+        out: list[str] = []
+        for raw in v:
+            try:
+                out.append(str(ipaddress.ip_network(raw.strip(), strict=False)))
+            except ValueError as exc:
+                msg = f"Invalid IP or CIDR in allowed_ips: {raw[:64]!r}"
+                raise ValueError(msg) from exc
+        return out
 
     @field_validator("scopes")
     @classmethod

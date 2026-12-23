@@ -24,7 +24,7 @@ from prahari.ports.cases import UpsertMuleEvalCmd
 from prahari.ports.feature_store import AccountRegistration, TransactionFeatureEvent
 from prahari.workers.handlers.builtin import WorkerDeps, build_default_handlers
 from prahari.workers.runner import WorkerRuntime
-from tests.conftest import make_test_settings
+from tests.conftest import make_test_keyring, make_test_settings
 from tests.factories.auth_fakes import FakeAuthRepository, FakeIdempotencyStore, FakeNonceStore
 from tests.factories.cases_fakes import InMemoryCasesRepository
 from tests.factories.workers_fakes import InMemoryJobQueueRepository
@@ -49,6 +49,8 @@ async def _setup_b8_env() -> tuple[Any, ...]:
 
     feat_store = InMemoryFeatureStore()
     cases_repo = InMemoryCasesRepository(cursor_signing_key=settings.cursor_signing_key_bytes)
+    cases_repo.register_member(tenant_a, analyst_id)
+    cases_repo.register_member(tenant_b, other_id)
     job_repo = InMemoryJobQueueRepository()
     app = create_app(settings)
     app.state.clock = clock
@@ -182,6 +184,15 @@ async def test_mule_worker_to_deduped_alert_and_case_lifecycle() -> None:
         # Cross-tenant case GET returns 404
         assert (await client.get(f"/v1/cases/{case_id}", headers=hdr_b)).status_code == 404
 
+        # A user from another tenant (or an unknown user) cannot be assigned: 404, case unchanged
+        for foreign in (other_id, uuid4()):
+            r_foreign = await client.post(
+                f"/v1/cases/{case_id}:assign",
+                headers={**hdr_a, "Idempotency-Key": f"case-assign-foreign-{foreign}"},
+                json={"assignee_user_id": str(foreign), "version": 1},
+            )
+            assert r_foreign.status_code == 404
+
         # Assign succeeds on version=1; stale version=1 raises 409
         r_assign = await client.post(
             f"/v1/cases/{case_id}:assign",
@@ -278,6 +289,9 @@ async def test_postgres_cases_repo_with_stub_engine() -> None:
             _FakeRes([], scalar=1),  # tenant_counters
             _FakeRes([]),  # insert cases
             _FakeRes([]),  # insert case_events
+            _FakeRes([]),  # audit: advisory lock
+            _FakeRes([]),  # audit: previous chain entry
+            _FakeRes([]),  # audit: insert case.opened
             _FakeRes([]),  # upsert alerts
             _FakeRes([]),  # insert outbox
         ],
@@ -314,7 +328,7 @@ async def test_postgres_cases_repo_with_stub_engine() -> None:
             return _StubCtx(_StubConn(queues.pop(0)))
 
     stub: Any = _StubEngine()
-    pg = PostgresCasesRepository(stub, b"c" * 32)
+    pg = PostgresCasesRepository(stub, b"c" * 32, keyring=make_test_keyring())
     prof = await pg.upsert_mule_evaluation(
         UpsertMuleEvalCmd(
             tenant_id=tid,

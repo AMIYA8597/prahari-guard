@@ -19,6 +19,7 @@ import { hasPermission, PERMISSIONS } from "@/lib/permissions/rbac";
 import { queryKeys } from "@/lib/query/query-keys";
 import { ModelOutSchema, type ModelOut } from "@/types/api/contracts";
 import { z } from "zod";
+import { apiPath } from "@/lib/api/path";
 
 export default function ModelDetailPage() {
   const params = useParams<{ modelId: string }>();
@@ -43,7 +44,7 @@ export default function ModelDetailPage() {
 
   const promoteMut = useMutation({
     mutationFn: () =>
-      apiClient.post<ModelOut>(`/v1/admin/models/${modelId}:promote`, {}, { schema: ModelOutSchema }),
+      apiClient.post<ModelOut>(apiPath`/v1/admin/models/${modelId}:promote`, {}, { schema: ModelOutSchema }),
     onSuccess: async () => {
       setPromoteOpen(false);
       setPromoteError(null);

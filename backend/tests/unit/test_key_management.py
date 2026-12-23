@@ -154,6 +154,7 @@ def test_kms_envelope_key_provider_and_prod_fail_closed_settings() -> None:
 
     kms_settings = Settings(
         ENV="prod",
+        TRUSTED_PROXY_CIDRS="10.0.0.5/32",
         PUBLIC_BASE_URL="https://api.prahari.example",
         CORS_ALLOWED_ORIGINS="https://app.prahari.example",
         KEY_PROVIDER="kms",
@@ -173,6 +174,7 @@ def test_kms_envelope_key_provider_and_prod_fail_closed_settings() -> None:
     with pytest.raises(ValueError, match="KEY_PROVIDER='vault' or 'kms'"):
         Settings(
             ENV="prod",
+            TRUSTED_PROXY_CIDRS="10.0.0.5/32",
             PUBLIC_BASE_URL="https://api.prahari.example",
             CORS_ALLOWED_ORIGINS="https://app.prahari.example",
             KEY_PROVIDER="env",
@@ -191,6 +193,7 @@ def test_kms_envelope_key_provider_and_prod_fail_closed_settings() -> None:
     with pytest.raises(ValueError, match="https://"):
         Settings(
             ENV="prod",
+            TRUSTED_PROXY_CIDRS="10.0.0.5/32",
             PUBLIC_BASE_URL="https://api.prahari.example",
             CORS_ALLOWED_ORIGINS="https://app.prahari.example",
             KEY_PROVIDER="vault",
@@ -204,6 +207,7 @@ async def test_services_operate_without_env_keys_via_vault_provider() -> None:
     """Verify FastAPI repos & services execute cleanly with KEY_PROVIDER=vault and zero raw env keys."""
     vault_settings = Settings(
         ENV="prod",
+        TRUSTED_PROXY_CIDRS="10.0.0.5/32",
         PUBLIC_BASE_URL="https://api.prahari.example",
         CORS_ALLOWED_ORIGINS="https://app.prahari.example",
         KEY_PROVIDER="vault",

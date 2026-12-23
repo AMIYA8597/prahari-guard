@@ -19,3 +19,10 @@ paths = [
 regexes = [
   '''idempotency_key\s*=\s*["'][A-Za-z0-9\-_]+["']''',
 ]
+
+[[allowlists]]
+description = "Allowlist synthetic repeated-byte test keys (e.g. cursor_signing_key=b\"c\" * 32); a single repeated character is never a real key"
+regexTarget = "line"
+regexes = [
+  '''_key\s*=\s*b["'][A-Za-z0-9]["']\s*\*\s*\d+''',
+]

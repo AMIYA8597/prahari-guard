@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -187,4 +187,6 @@ class DashboardSummaryOut(BaseModel):
     review_decisions: int
     active_traces: int
     quarantined_evidence: int
-    mode: str = "simulated"
+    # Where the counts came from: "live" / "demo" (Postgres, by tenants.demo_mode) or
+    # "in_memory" (test/E2E repositories). Computed per request, never a constant (R1).
+    mode: Literal["live", "demo", "in_memory"]

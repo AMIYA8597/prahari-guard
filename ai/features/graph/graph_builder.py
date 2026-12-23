@@ -25,6 +25,7 @@ class BuiltHeteroGraph:
     cutoff_ts: datetime
     graph_version: str
     manifest: dict[str, Any]
+    max_edge_ts: datetime | None = None
 
 
 def build_heterogeneous_graph(
@@ -82,6 +83,7 @@ def build_heterogeneous_graph(
         "edge_counts": {"__".join(et): int(data[et].edge_index.shape[1]) for et in data.edge_types},
         "account_feature_dim": int(data["ACCOUNT"].x.shape[1]),
         "positive_accounts": int(y_acct.sum().item()),
+        "max_edge_ts": max_edge_ts.isoformat() if max_edge_ts is not None else None,
     }
 
     if save_dir is not None:
@@ -100,6 +102,7 @@ def build_heterogeneous_graph(
         cutoff_ts=cutoff_ts,
         graph_version=graph_version,
         manifest=manifest,
+        max_edge_ts=max_edge_ts,
     )
 
 

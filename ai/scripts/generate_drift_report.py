@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import argparse
 from datetime import UTC, datetime, timedelta
+from time import perf_counter
 
 import numpy as np
 
 from ai.config_loader import load_ai_config
 from ai.features.payer.builder import build_offline_payer_feature_dataset
 from ai.features.versioning import PAYER_MODEL_NUMERIC_FEATURES
-from ai.inference.loader import load_payer_artifact
+from ai.inference.loader import LoadedPayerArtifact, load_payer_artifact
 from ai.monitoring import (
     build_monitoring_report,
     evaluate_calibration_health,
@@ -23,6 +24,23 @@ from ai.monitoring import (
 )
 from ai.reproducibility import AI_ROOT
 from ai.simulation.scamworld.generator import ScamWorldConfig, generate_scamworld_dataset
+
+
+def _measure_row_latencies_ms(
+    loaded: LoadedPayerArtifact, x_rows: np.ndarray, *, limit: int = 200
+) -> list[float]:
+    """Time real single-row scoring (model + calibrator) on current-window rows."""
+    samples: list[float] = []
+    for row in x_rows[:limit]:
+        t0 = perf_counter()
+        raw = loaded.predict_raw(row.reshape(1, -1))
+        if loaded.calibrator is not None:
+            loaded.calibrator.predict_proba(np.asarray([raw]))
+        samples.append((perf_counter() - t0) * 1000.0)
+    if not samples:
+        msg = "No current-window rows to measure latency on"
+        raise ValueError(msg)
+    return samples
 
 
 def run_drift_monitoring_demo(
@@ -41,8 +59,14 @@ def run_drift_monitoring_demo(
         )
     )
 
-    ref_feat = build_offline_payer_feature_dataset(ref_ds.transactions_df, ref_ds.accounts_df)
-    cur_feat = build_offline_payer_feature_dataset(cur_ds.transactions_df, cur_ds.accounts_df)
+    # Same feature flags as training (models/payer/train.py), so drift is measured on the inputs
+    # the model actually sees in production.
+    ref_feat = build_offline_payer_feature_dataset(
+        ref_ds.transactions_df, ref_ds.accounts_df, include_payee_risk_snapshot=True, serving_parity=True
+    )
+    cur_feat = build_offline_payer_feature_dataset(
+        cur_ds.transactions_df, cur_ds.accounts_df, include_payee_risk_snapshot=True, serving_parity=True
+    )
 
     # Filter post-warmup rows
     cutoff_ref = ref_ds.config.start_ts + timedelta(days=5)
@@ -70,9 +94,12 @@ def run_drift_monitoring_demo(
     data_drift = evaluate_feature_drift(ref_df, cur_df, monitored, config=drift_cfg, model_kind="PAYER_APP")
     pred_drift = evaluate_prediction_drift(ref_cal, cur_cal, model_kind="PAYER_APP")
     cal_health = evaluate_calibration_health(y_cur, cur_cal)
-    ref_pr_auc = float(loaded.manifest.metrics.get("pr_auc", 0.98))
+    if "pr_auc" not in loaded.manifest.metrics:
+        msg = "Manifest has no pr_auc metric; refusing to compare drift against an invented baseline"
+        raise ValueError(msg)
+    ref_pr_auc = float(loaded.manifest.metrics["pr_auc"])
     concept_drift = evaluate_concept_drift(y_cur, cur_cal, reference_pr_auc=ref_pr_auc)
-    lat_health = evaluate_latency_health([1.2, 1.4, 1.7, 2.1, 2.5, 3.0], fallback_rate=0.0)
+    lat_health = evaluate_latency_health(_measure_row_latencies_ms(loaded, x_cur), fallback_rate=0.0)
 
     combined = build_monitoring_report(
         model_name=loaded.manifest.model_name,

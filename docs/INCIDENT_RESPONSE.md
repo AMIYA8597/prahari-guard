@@ -17,7 +17,7 @@ Every playbook follows: **Detection → Containment → Investigation → Recove
 
 1. **Leaked Machine API Key (`prk_*`):**
    - *Detection:* Secret scanner (`gitleaks` / `detect-secrets`), anomalous `api_clients.last_used_at`, or off-IP HMAC failure spikes.
-   - *Containment:* Revoke API client (`DELETE /v1/admin/api-clients/{id}`) immediately; verify `api_clients.revoked_at` set.
+   - *Containment:* Revoke API client (`POST /v1/admin/api-clients/{client_id}:revoke`) immediately; verify `api_clients.revoked_at` set.
    - *Investigation & Recovery:* Query `audit_log` & `request_nonces` for `actor_id=api_client:{id}`; rotate compromised key by issuing a replacement client with narrowest scopes; verify no unauthorized writes occurred; preserve audit snapshots.
 2. **Supabase `service_role` Key Exposure:**
    - *Detection:* Secret scan hit or unexpected RLS-bypass DB session.
@@ -46,7 +46,7 @@ Every playbook follows: **Detection → Containment → Investigation → Recove
 8. **Vulnerable Dependency Disclosure (`pip-audit` / `npm audit`):**
    - *Detection:* CI dependency scan (`poe sec`, `npm audit`) or GitHub Dependabot alert.
    - *Containment:* Assess exploitability (runtime path vs build/dev-only); apply non-breaking patch or block affected feature path if actively exploitable.
-   - *Investigation & Recovery:* Upgrade dependency, regenerate [docs/sbom.cdx.json](file:///d:/work/prahari-Guard/docs/sbom.cdx.json), and run full test suite (`poe check`, `npm run check`, `ai pytest`).
+   - *Investigation & Recovery:* Upgrade dependency, regenerate [docs/sbom.cdx.json](../docs/sbom.cdx.json), and run full test suite (`poe check`, `npm run check`, `ai pytest`).
 9. **Database Outage or Corruption:**
    - *Detection:* `/health/ready` failure, asyncpg connection errors, or Postgres WAL/disk alert.
    - *Containment:* Shed write load cleanly (503 fail-closed on scoring/admin endpoints; degraded fallback scoring policy only if explicitly configured).

@@ -27,7 +27,7 @@ from prahari.api.schemas.investigator import (
     StrReportListOut,
     StrReportOut,
 )
-from prahari.api.security import get_clock, get_db_engine, require
+from prahari.api.security import get_clock, get_db_engine, get_key_provider, require
 from prahari.api.v1.deps_b6 import actor_from_principal
 from prahari.application.investigator.service import CreateDraftInput, InvestigatorService
 from prahari.domain.authz import Permission, Principal
@@ -46,7 +46,9 @@ router = APIRouter(prefix="/v1", tags=["investigator"])
 def get_investigator_repo(request: Request) -> InvestigatorRepository:
     repo: InvestigatorRepository | None = getattr(request.app.state, "investigator_repo", None)
     if repo is None:
-        new_repo = PostgresInvestigatorRepository(get_db_engine(request))
+        new_repo = PostgresInvestigatorRepository(
+            get_db_engine(request), keyring=get_key_provider(request).get_pii_keyring()
+        )
         request.app.state.investigator_repo = new_repo
         return new_repo
     return repo
@@ -422,11 +424,15 @@ async def list_audit(
 async def verify_audit_endpoint(
     request: Request,
     principal: Annotated[Principal, Depends(require(Permission.AUDIT_READ))],
+    from_seq: Annotated[int, Query(ge=1, le=2**62)] = 1,
+    limit: Annotated[int, Query(ge=1, le=20_000)] = 5_000,
 ) -> AuditVerifyOut:
-    res = await _svc(request).verify_audit(tenant_id=principal.tenant_id)
+    # Bounded per request (R18); clients resume with next_from_seq until it is null.
+    res = await _svc(request).verify_audit(tenant_id=principal.tenant_id, from_seq=from_seq, limit=limit)
     return AuditVerifyOut(
         ok=res.ok,
         checked_count=res.checked_count,
         broken_at_seq=res.broken_at_seq,
         reason=res.reason,
+        next_from_seq=res.next_from_seq,
     )

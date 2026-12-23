@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from sqlalchemy import func, select
 
-from prahari.adapters.db import tables
 from prahari.adapters.db.repositories.cases_repo import PostgresCasesRepository
-from prahari.adapters.db.uow import tenant_tx
+from prahari.adapters.db.repositories.dashboard_repo import PostgresDashboardRepository
 from prahari.api.idempotency import run_idempotent
 from prahari.api.schemas.cases import (
     AccountDirectoryOut,
@@ -31,7 +30,6 @@ from prahari.api.schemas.cases import (
     MuleProfileOut,
 )
 from prahari.api.security import (
-    CurrentPrincipal,
     get_clock,
     get_db_engine,
     get_key_provider,
@@ -40,8 +38,9 @@ from prahari.api.security import (
 from prahari.api.v1.deps_b6 import actor_from_principal
 from prahari.application.cases.service import CaseManagementService, CreateCaseInput
 from prahari.domain.authz import Permission, Principal
-from prahari.domain.enums import AlertStatus, CaseStatus, HoldState, PaymentState, TraceStatus
+from prahari.domain.enums import AlertStatus, CaseStatus
 from prahari.ports.cases import AlertRecord, CaseActor, CaseRecord, CasesRepository
+from prahari.ports.dashboard import DashboardRepository, DashboardSection
 from prahari.settings import Settings
 
 router = APIRouter(prefix="/v1", tags=["cases"])
@@ -50,11 +49,21 @@ router = APIRouter(prefix="/v1", tags=["cases"])
 def get_cases_repo(request: Request) -> CasesRepository:
     repo: CasesRepository | None = getattr(request.app.state, "cases_repo", None)
     if repo is None:
+        kp = get_key_provider(request)
         repo = PostgresCasesRepository(
             get_db_engine(request),
-            cursor_signing_key=get_key_provider(request).get_cursor_signing_key(),
+            cursor_signing_key=kp.get_cursor_signing_key(),
+            keyring=kp.get_pii_keyring(),
         )
         request.app.state.cases_repo = repo
+    return repo
+
+
+def get_dashboard_repo(request: Request) -> DashboardRepository:
+    repo: DashboardRepository | None = getattr(request.app.state, "dashboard_repo", None)
+    if repo is None:
+        repo = PostgresDashboardRepository(get_db_engine(request))
+        request.app.state.dashboard_repo = repo
     return repo
 
 
@@ -386,7 +395,12 @@ async def list_accounts(
 
 
 @router.get("/dashboard/summary", response_model=DashboardSummaryOut)
-async def get_dashboard_summary(request: Request, principal: CurrentPrincipal) -> DashboardSummaryOut:
+async def get_dashboard_summary(
+    request: Request,
+    # require() with no permission still enforces the privileged-role MFA (aal2) gate;
+    # sections are filtered per permission below.
+    principal: Annotated[Principal, Depends(require())],
+) -> DashboardSummaryOut:
     settings: Settings = request.app.state.settings
     tid = principal.tenant_id
     can_alerts = principal.has_permission(Permission.ALERTS_READ, env=settings.ENV)
@@ -395,212 +409,16 @@ async def get_dashboard_summary(request: Request, principal: CurrentPrincipal) -
     can_payments = principal.has_permission(Permission.PAYMENTS_READ, env=settings.ENV)
     can_traces = principal.has_permission(Permission.TRACES_READ, env=settings.ENV)
 
-    cases_repo = get_cases_repo(request)
-    if isinstance(cases_repo, PostgresCasesRepository):
-        engine = get_db_engine(request)
-        open_alerts = 0
-        open_cases = 0
-        proposed_holds = 0
-        approved_holds = 0
-        review_decisions = 0
-        active_traces = 0
-        quarantined_evidence = 0
-        async with tenant_tx(engine, tid) as conn:
-            if can_alerts:
-                open_alerts = int(
-                    (
-                        await conn.execute(
-                            select(func.count())
-                            .select_from(tables.alerts)
-                            .where(
-                                tables.alerts.c.tenant_id == tid,
-                                tables.alerts.c.status == AlertStatus.OPEN.value,
-                            )
-                        )
-                    ).scalar_one()
-                )
-            if can_cases:
-                open_cases = int(
-                    (
-                        await conn.execute(
-                            select(func.count())
-                            .select_from(tables.cases)
-                            .where(
-                                tables.cases.c.tenant_id == tid,
-                                tables.cases.c.status.in_(
-                                    [
-                                        CaseStatus.NEW.value,
-                                        CaseStatus.IN_REVIEW.value,
-                                        CaseStatus.ACTION_PENDING_APPROVAL.value,
-                                        CaseStatus.ACTIONED.value,
-                                    ]
-                                ),
-                            )
-                        )
-                    ).scalar_one()
-                )
-                quarantined_evidence = int(
-                    (
-                        await conn.execute(
-                            select(func.count())
-                            .select_from(tables.evidence_files)
-                            .where(
-                                tables.evidence_files.c.tenant_id == tid,
-                                tables.evidence_files.c.quarantine_status == "QUARANTINED",
-                            )
-                        )
-                    ).scalar_one()
-                )
-            if can_holds:
-                proposed_holds = int(
-                    (
-                        await conn.execute(
-                            select(func.count())
-                            .select_from(tables.holds)
-                            .where(
-                                tables.holds.c.tenant_id == tid,
-                                tables.holds.c.state.in_(
-                                    [
-                                        HoldState.PROPOSED.value,
-                                        HoldState.PENDING_SECOND_APPROVAL.value,
-                                    ]
-                                ),
-                            )
-                        )
-                    ).scalar_one()
-                )
-                approved_holds = int(
-                    (
-                        await conn.execute(
-                            select(func.count())
-                            .select_from(tables.holds)
-                            .where(
-                                tables.holds.c.tenant_id == tid,
-                                tables.holds.c.state.in_(
-                                    [
-                                        HoldState.ACTIVE_AWAITING_EXPLANATION.value,
-                                        HoldState.UNDER_REVIEW.value,
-                                        HoldState.CONTINUED_REPORTED.value,
-                                    ]
-                                ),
-                            )
-                        )
-                    ).scalar_one()
-                )
-            if can_payments:
-                review_decisions = int(
-                    (
-                        await conn.execute(
-                            select(func.count())
-                            .select_from(tables.payment_decisions)
-                            .where(
-                                tables.payment_decisions.c.tenant_id == tid,
-                                tables.payment_decisions.c.state == PaymentState.UNDER_REVIEW.value,
-                            )
-                        )
-                    ).scalar_one()
-                )
-            if can_traces:
-                active_traces = int(
-                    (
-                        await conn.execute(
-                            select(func.count())
-                            .select_from(tables.traces)
-                            .where(
-                                tables.traces.c.requested_by_tenant_id == tid,
-                                tables.traces.c.status.in_(
-                                    [
-                                        TraceStatus.QUEUED.value,
-                                        TraceStatus.RUNNING.value,
-                                        TraceStatus.DONE.value,
-                                    ]
-                                ),
-                            )
-                        )
-                    ).scalar_one()
-                )
-        return DashboardSummaryOut(
-            open_alerts=open_alerts,
-            open_cases=open_cases,
-            proposed_holds=proposed_holds,
-            approved_holds=approved_holds,
-            review_decisions=review_decisions,
-            active_traces=active_traces,
-            quarantined_evidence=quarantined_evidence,
-            mode="simulated",
+    sections = frozenset(
+        section
+        for section, allowed in (
+            (DashboardSection.ALERTS, can_alerts),
+            (DashboardSection.CASES, can_cases),
+            (DashboardSection.HOLDS, can_holds),
+            (DashboardSection.PAYMENTS, can_payments),
+            (DashboardSection.TRACES, can_traces),
         )
-
-    # In-memory test/E2E repository summary
-    mem_alerts: dict[tuple[UUID, UUID], Any] = getattr(cases_repo, "alerts", {})
-    mem_cases: dict[tuple[UUID, UUID], Any] = getattr(cases_repo, "cases", {})
-    holds_repo = getattr(request.app.state, "holds_repo", None)
-    mem_holds: dict[tuple[UUID, UUID], Any] = (
-        getattr(holds_repo, "holds", {}) if holds_repo is not None else {}
+        if allowed
     )
-    pay_repo = getattr(request.app.state, "payments_repo", None)
-    mem_dec: dict[tuple[UUID, UUID], Any] = getattr(pay_repo, "decisions", {}) if pay_repo is not None else {}
-    tr_repo = getattr(request.app.state, "trace_repo", None)
-    mem_tr: dict[UUID, Any] = getattr(tr_repo, "traces", {}) if tr_repo is not None else {}
-    ev_repo = getattr(request.app.state, "evidence_repo", None)
-    mem_ev: dict[UUID, Any] = getattr(ev_repo, "_records", {}) if ev_repo is not None else {}
-
-    open_case_statuses = {
-        CaseStatus.NEW,
-        CaseStatus.IN_REVIEW,
-        CaseStatus.ACTION_PENDING_APPROVAL,
-        CaseStatus.ACTIONED,
-    }
-    approved_hold_states = {
-        HoldState.ACTIVE_AWAITING_EXPLANATION,
-        HoldState.UNDER_REVIEW,
-        HoldState.CONTINUED_REPORTED,
-    }
-    return DashboardSummaryOut(
-        open_alerts=(
-            len([1 for (t, _), a in mem_alerts.items() if t == tid and a.status is AlertStatus.OPEN])
-            if can_alerts
-            else 0
-        ),
-        open_cases=(
-            len([1 for (t, _), c in mem_cases.items() if t == tid and c.status in open_case_statuses])
-            if can_cases
-            else 0
-        ),
-        proposed_holds=(
-            len(
-                [
-                    1
-                    for (t, _), h in mem_holds.items()
-                    if t == tid and h.state in {HoldState.PROPOSED, HoldState.PENDING_SECOND_APPROVAL}
-                ]
-            )
-            if can_holds
-            else 0
-        ),
-        approved_holds=(
-            len([1 for (t, _), h in mem_holds.items() if t == tid and h.state in approved_hold_states])
-            if can_holds
-            else 0
-        ),
-        review_decisions=(
-            len([1 for (t, _), d in mem_dec.items() if t == tid and d.state is PaymentState.UNDER_REVIEW])
-            if can_payments
-            else 0
-        ),
-        active_traces=(
-            len([1 for tr in mem_tr.values() if tr.requested_by_tenant_id == tid]) if can_traces else 0
-        ),
-        quarantined_evidence=(
-            len(
-                [
-                    1
-                    for rec in mem_ev.values()
-                    if getattr(rec, "tenant_id", None) == tid
-                    and str(getattr(rec, "quarantine_status", "")) == "QUARANTINED"
-                ]
-            )
-            if can_cases
-            else 0
-        ),
-        mode="simulated",
-    )
+    counts = await get_dashboard_repo(request).summarize(tenant_id=tid, sections=sections)
+    return DashboardSummaryOut(**asdict(counts))

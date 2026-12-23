@@ -5,7 +5,7 @@
 ## 1. Roles & Least-Privilege Separation
 
 1. `prahari_api`: FastAPI API role (`SELECT, INSERT, UPDATE` only on schema tables; NO `DROP`, NO `TRUNCATE`, NO `UPDATE/DELETE` on append-only tables). Never connects as `postgres` or uses Supabase `service_role`.
-2. `prahari_worker`: Background queue/trace/maintenance worker (`SELECT, INSERT, UPDATE` plus scoped `DELETE` only on `jobs`, `idempotency_keys`, `request_nonces`).
+2. `prahari_worker`: Background queue/trace/maintenance worker (`SELECT, INSERT, UPDATE` plus scoped `DELETE` only on `jobs`, `idempotency_keys`, `request_nonces`, published `outbox` rows and expired revocation rows for retention purges).
 3. `prahari_readonly`: Read-only inspection role (`SELECT` only).
 
 ## 2. Transaction-Local Tenant Isolation (`tenant_tx`)
@@ -33,4 +33,4 @@ Postgres Row-Level Security (`FORCE ROW LEVEL SECURITY`) enforces `tenant_id = p
 ## 5. Verification Boundary Note
 
 - **Verified offline:** SQL migration & SQLAlchemy Core schema parity (`test_db_metadata.py`), static SQL/RLS tests (`tests/security/test_db_security.py`), AAD binding unit/repository tests.
-- **Pending live DB execution (`NOT_RUN_ENV`):** Live PostgreSQL `test_schema_and_rls.py` (`poe test-int`) could not be executed in this environment because Docker Desktop and Supabase CLI were offline/absent on the host.
+- **Live DB execution (2026-12-13):** `poe test-int` ran against a freshly migrated disposable PostgreSQL 18 (all 20 migrations): 81 passed, 2 skipped (live Redis not running). Repository tests run as `prahari_api`/`prahari_worker`, and CI sets `PRAHARI_REQUIRE_LIVE_DB=1` so a DB-gated skip fails.

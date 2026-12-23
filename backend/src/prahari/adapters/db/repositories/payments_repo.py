@@ -16,9 +16,19 @@ from prahari.adapters.db.uow import platform_tx, tenant_tx
 from prahari.core.errors import ConflictError, NotFoundError
 from prahari.core.ids import new_id
 from prahari.core.pagination import Page, decode_cursor, encode_cursor
-from prahari.domain.enums import ActorType, DecisionAction, PaymentRail, PaymentState, PolicyStatus
+from prahari.domain.enums import (
+    ActorType,
+    DecisionAction,
+    NoticeChannel,
+    NoticeDeliveryStatus,
+    PaymentRail,
+    PaymentState,
+    PolicyStatus,
+)
 from prahari.ports.payments import (
+    ActorContext,
     CreateDecisionCommand,
+    CustomerNotice,
     KillSwitchCmd,
     ModelRecord,
     PayerContext,
@@ -346,6 +356,14 @@ class PostgresPaymentsRepository:
                     attempts=0,
                 )
             )
+            if cmd.customer_notice is not None and cmd.customer_id is not None:
+                await _queue_customer_notice(
+                    conn,
+                    tenant_id=d.tenant_id,
+                    customer_id=cmd.customer_id,
+                    notice=cmd.customer_notice,
+                    decision_id=d.id,
+                )
             await append_audit_entry(
                 conn,
                 AuditWriteInput(
@@ -561,6 +579,18 @@ class PostgresPaymentsRepository:
             ).first()
             return row.id if row is not None else None
 
+    async def get_customer_language(self, *, tenant_id: UUID, customer_id: UUID) -> str:
+        async with tenant_tx(self._engine, tenant_id) as conn:
+            lang = (
+                await conn.execute(
+                    select(tables.customers.c.preferred_language).where(
+                        tables.customers.c.tenant_id == tenant_id,
+                        tables.customers.c.id == customer_id,
+                    )
+                )
+            ).scalar_one_or_none()
+        return str(lang) if lang else "en"
+
     async def set_kill_switch(self, cmd: KillSwitchCmd) -> None:
         actor = cmd.actor
         async with tenant_tx(self._engine, actor.tenant_id) as conn:
@@ -593,6 +623,10 @@ class PostgresPaymentsRepository:
                     payload={"kill_switch_on": cmd.kill_switch_on},
                 ),
             )
+            if cmd.notice is not None:
+                await _queue_customer_notice(
+                    conn, tenant_id=actor.tenant_id, customer_id=cmd.customer_id, notice=cmd.notice
+                )
 
     async def upsert_trusted_contact(self, cmd: TrustedContactCmd) -> UUID:
         actor = cmd.actor
@@ -637,6 +671,10 @@ class PostgresPaymentsRepository:
                     },
                 ),
             )
+            if cmd.notice is not None:
+                await _queue_customer_notice(
+                    conn, tenant_id=actor.tenant_id, customer_id=cmd.customer_id, notice=cmd.notice
+                )
         return tc_id
 
     async def revoke_trusted_contact(self, cmd: RevokeTrustedContactCmd) -> bool:
@@ -667,6 +705,10 @@ class PostgresPaymentsRepository:
                         payload={},
                     ),
                 )
+                if cmd.notice is not None:
+                    await _queue_customer_notice(
+                        conn, tenant_id=actor.tenant_id, customer_id=cmd.customer_id, notice=cmd.notice
+                    )
             return changed
 
     async def whitelist_payee(self, cmd: WhitelistPayeeCmd) -> None:
@@ -757,7 +799,7 @@ class PostgresPaymentsRepository:
             ).first()
             return _row_to_policy(row) if row is not None else None
 
-    async def upsert_policy(self, record: PolicyRecord) -> PolicyRecord:
+    async def upsert_policy(self, record: PolicyRecord, *, actor: ActorContext, at: datetime) -> PolicyRecord:
         async with tenant_tx(self._engine, record.tenant_id) as conn:
             stmt = (
                 pg_insert(tables.policies)
@@ -781,13 +823,48 @@ class PostgresPaymentsRepository:
                         "status": record.status.value,
                         "simulation": record.simulation,
                     },
+                    # Only a DRAFT may be overwritten: without this guard a version activated
+                    # after the service's check would be rewritten in place and demoted.
+                    where=tables.policies.c.status == PolicyStatus.DRAFT.value,
                 )
+                .returning(tables.policies.c.version)
             )
-            await conn.execute(stmt)
+            if (await conn.execute(stmt)).first() is None:
+                msg = f"Policy version {record.version} is no longer a draft"
+                raise ConflictError(msg)
+            await _audit_policy(conn, record, actor=actor, action="policy.draft_saved", at=at)
         return record
 
-    async def update_policy(self, record: PolicyRecord) -> PolicyRecord:
+    async def update_policy(
+        self,
+        record: PolicyRecord,
+        *,
+        actor: ActorContext,
+        action: str,
+        at: datetime,
+        expected: PolicyRecord | None = None,
+    ) -> PolicyRecord:
         async with tenant_tx(self._engine, record.tenant_id) as conn:
+            if expected is not None:
+                # Compare-and-set on the state the caller validated: lock the row and fail if a
+                # concurrent lifecycle action changed its status or approver since that read.
+                cur = (
+                    await conn.execute(
+                        select(tables.policies.c.status, tables.policies.c.approved_by)
+                        .where(
+                            tables.policies.c.tenant_id == record.tenant_id,
+                            tables.policies.c.version == record.version,
+                        )
+                        .with_for_update()
+                    )
+                ).first()
+                if (
+                    cur is None
+                    or cur.status != expected.status.value
+                    or cur.approved_by != expected.approved_by
+                ):
+                    msg = f"Policy {record.version} changed concurrently; reload and retry"
+                    raise ConflictError(msg)
             if record.status is PolicyStatus.ACTIVE:
                 await conn.execute(
                     update(tables.policies)
@@ -821,6 +898,7 @@ class PostgresPaymentsRepository:
                     activated_at=record.activated_at,
                 )
             )
+            await _audit_policy(conn, record, actor=actor, action=action, at=at)
         return record
 
     async def list_recent_decision_snapshots(
@@ -847,7 +925,7 @@ class PostgresPaymentsRepository:
             ).all()
             return [_row_to_model(r) for r in rows]
 
-    async def create_model(self, model: ModelRecord) -> ModelRecord:
+    async def create_model(self, model: ModelRecord, *, actor: ActorContext) -> ModelRecord:
         async with platform_tx(self._engine) as conn:
             await conn.execute(
                 insert(tables.models).values(
@@ -865,6 +943,7 @@ class PostgresPaymentsRepository:
                     promoted_at=model.promoted_at,
                 )
             )
+            await _audit_model(conn, model, actor=actor, action="model.registered", at=model.created_at)
         return model
 
     async def get_model(self, model_id: UUID) -> ModelRecord | None:
@@ -872,7 +951,9 @@ class PostgresPaymentsRepository:
             row = (await conn.execute(select(tables.models).where(tables.models.c.id == model_id))).first()
             return _row_to_model(row) if row is not None else None
 
-    async def promote_model(self, *, model_id: UUID, promoted_at: datetime) -> ModelRecord:
+    async def promote_model(
+        self, *, model_id: UUID, promoted_at: datetime, actor: ActorContext
+    ) -> ModelRecord:
         async with platform_tx(self._engine) as conn:
             row = (await conn.execute(select(tables.models).where(tables.models.c.id == model_id))).first()
             if row is None:
@@ -894,4 +975,98 @@ class PostgresPaymentsRepository:
             if updated is None:
                 msg = "Model not found"
                 raise NotFoundError(msg)
-            return _row_to_model(updated)
+            promoted = _row_to_model(updated)
+            await _audit_model(conn, promoted, actor=actor, action="model.promoted", at=promoted_at)
+            return promoted
+
+
+async def _audit_policy(
+    conn: Any, record: PolicyRecord, *, actor: ActorContext, action: str, at: datetime
+) -> None:
+    """Append the policy lifecycle audit entry inside the caller's transaction (R20)."""
+    await append_audit_entry(
+        conn,
+        AuditWriteInput(
+            tenant_id=record.tenant_id,
+            occurred_at=at,
+            actor_type=actor.actor_type,
+            actor_id=actor.actor_id,
+            action=action,
+            entity_type="POLICY",
+            entity_id=record.version,
+            request_id=actor.request_id,
+            payload={
+                "status": record.status.value,
+                "content_hash": record.content_hash,
+                "simulation": record.simulation,
+            },
+        ),
+    )
+
+
+async def _audit_model(
+    conn: Any, model: ModelRecord, *, actor: ActorContext, action: str, at: datetime
+) -> None:
+    """Append a platform-scope model registry audit entry inside the caller's transaction (R20)."""
+    await append_audit_entry(
+        conn,
+        AuditWriteInput(
+            tenant_id=None,
+            occurred_at=at,
+            actor_type=actor.actor_type,
+            actor_id=actor.actor_id,
+            action=action,
+            entity_type="MODEL",
+            entity_id=str(model.id),
+            request_id=actor.request_id,
+            payload={
+                "name": model.name,
+                "version": model.version,
+                "kind": model.kind,
+                "status": model.status,
+                "artifact_sha256": model.artifact_sha256,
+            },
+        ),
+    )
+
+
+async def _queue_customer_notice(
+    conn: AsyncConnection,
+    *,
+    tenant_id: UUID,
+    customer_id: UUID,
+    notice: CustomerNotice,
+    decision_id: UUID | None = None,
+) -> UUID:
+    """Insert a customer notice and its `customer.notice_due` outbox event in the caller's tx (R19)."""
+    notice_id = new_id()
+    await conn.execute(
+        insert(tables.notices).values(
+            id=notice_id,
+            tenant_id=tenant_id,
+            customer_id=customer_id,
+            hold_id=None,
+            decision_id=decision_id,
+            template_id=notice.template_id,
+            template_version=notice.template_version,
+            template_sha256=notice.template_sha256,
+            language=notice.language,
+            channel=NoticeChannel.IN_APP.value,
+            rendered_body_enc=notice.body_enc,
+            due_at=notice.due_at,
+            sent_at=None,
+            delivery_status=NoticeDeliveryStatus.QUEUED.value,
+            created_at=notice.due_at,
+        )
+    )
+    await conn.execute(
+        insert(tables.outbox).values(
+            id=new_id(),
+            tenant_id=tenant_id,
+            topic="customer.notice_due",
+            payload={"notice_id": str(notice_id), "template_id": notice.template_id},
+            occurred_at=notice.due_at,
+            attempts=0,
+        )
+    )
+    return notice_id

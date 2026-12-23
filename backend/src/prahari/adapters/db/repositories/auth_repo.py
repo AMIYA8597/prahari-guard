@@ -10,8 +10,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from prahari.adapters.db import tables
+from prahari.adapters.db.audit import AuditWriteInput, append_audit_entry
 from prahari.adapters.db.uow import system_tx, tenant_tx
-from prahari.domain.enums import ApiClientStatus, Role, TenantKind
+from prahari.domain.enums import ActorType, ApiClientStatus, Role, TenantKind
 from prahari.ports.auth import (
     ApiClientAuthRecord,
     ApiClientSummary,
@@ -128,6 +129,21 @@ class PostgresAuthRepository:
                     revoked_at=None,
                 )
             )
+            # Minting machine credentials is a privileged change: audited in the same tx (R20).
+            await append_audit_entry(
+                conn,
+                AuditWriteInput(
+                    tenant_id=cmd.tenant_id,
+                    occurred_at=cmd.created_at,
+                    actor_type=ActorType.USER,
+                    actor_id=str(cmd.created_by),
+                    action="api_client.created",
+                    entity_type="api_client",
+                    entity_id=str(cmd.client_id),
+                    request_id=None,
+                    payload={"key_prefix": cmd.key_prefix, "scopes": sorted(cmd.scopes)},
+                ),
+            )
         return ApiClientSummary(
             id=cmd.client_id,
             tenant_id=cmd.tenant_id,
@@ -148,6 +164,7 @@ class PostgresAuthRepository:
         tenant_id: UUID,
         client_id: UUID,
         revoked_at: datetime,
+        revoked_by: str,
     ) -> ApiClientSummary | None:
         async with tenant_tx(self._engine, tenant_id) as conn:
             res = await conn.execute(
@@ -174,6 +191,20 @@ class PostgresAuthRepository:
             row = res.first()
             if row is None:
                 return None
+            await append_audit_entry(
+                conn,
+                AuditWriteInput(
+                    tenant_id=tenant_id,
+                    occurred_at=revoked_at,
+                    actor_type=ActorType.USER,
+                    actor_id=revoked_by,
+                    action="api_client.revoked",
+                    entity_type="api_client",
+                    entity_id=str(client_id),
+                    request_id=None,
+                    payload={"key_prefix": row.key_prefix},
+                ),
+            )
             return ApiClientSummary(
                 id=row.id,
                 tenant_id=row.tenant_id,
@@ -224,6 +255,21 @@ class PostgresAuthRepository:
                 )
             )
             await conn.execute(stmt)
+            # Role grants decide who can approve holds and mint keys: always audited (R20).
+            await append_audit_entry(
+                conn,
+                AuditWriteInput(
+                    tenant_id=cmd.tenant_id,
+                    occurred_at=cmd.created_at,
+                    actor_type=ActorType.USER,
+                    actor_id=cmd.changed_by,
+                    action="membership.upserted",
+                    entity_type="membership",
+                    entity_id=str(cmd.user_id),
+                    request_id=None,
+                    payload={"role": cmd.role.value, "active": cmd.active},
+                ),
+            )
 
     async def list_tenants(self, *, tenant_id: UUID | None = None) -> list[TenantSummaryRecord]:
         stmt = select(

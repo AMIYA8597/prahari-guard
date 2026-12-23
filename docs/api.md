@@ -24,7 +24,7 @@
 | `GET /health/live` · `GET /health/ready` · `GET /version` | public | ready checks DB + Redis | B2 |
 | `GET /metrics` | `METRICS_TOKEN` bearer | Prometheus | B2 |
 | `GET /v1/me` | any user | memberships, permissions | B3 |
-| `POST /v1/admin/api-clients` · `GET` · `POST /{id}/revoke` | `admin:api_clients` | key shown once | B3 |
+| `POST /v1/admin/api-clients` · `GET` · `POST /{client_id}:revoke` | `admin:api_clients` | key shown once | B3 |
 | `GET/POST /v1/admin/memberships` | `admin:users` | assign roles to Supabase users | B3 |
 | `PUT /v1/customers/{external_ref}` | `ingest:write` | upsert; PII encrypted | B4 |
 | `PUT /v1/accounts/{account_ref}` · `POST /v1/accounts/{ref}/vpas` | `ingest:write` | declared profile required | B4 |
@@ -66,7 +66,8 @@
 | `POST /v1/investigator/drafts/{id}:approve` · `:reject` | `investigator:review_draft` | human only | B12 |
 | `POST /v1/reports/str` · `POST /v1/reports/str/{id}:approve` · `GET /{id}/export` | `reports:export_str` | maker-checker | B12 |
 | `POST /v1/reports/ncrp/{hold_id}` · `GET /{id}/export` | `reports:export_ncrp` | | B12 |
-| `GET /v1/audit?entity=…` · `POST /v1/audit:verify` | `audit:read` | | B12 |
+| `GET /v1/audit?entity=…` · `POST /v1/audit:verify?from_seq=&limit=` | `audit:read` | verify is windowed: `limit` ≤ 20,000 (default 5,000); response `next_from_seq` is set until the chain end | B12 |
+| `GET /v1/dashboard/summary` | any authenticated principal; each counter only when the matching read permission is held | `mode`: `live` / `demo` (from `tenants.demo_mode`) / `in_memory` (test fakes) | B13 |
 | `POST /v1/dev/scenarios/{name}:run` | `dev:scenarios`, only when `ENV in (dev, demo)` | deterministic seeds | B13 |
 
 ### S10.4 Key schemas
@@ -124,7 +125,7 @@ Raw identifiers travel only inside signed TLS requests; the backend immediately 
 
 ### S10.5 Outbound webhooks (to bank systems)
 
-Events: `payment.released`, `payment.declined`, `payment.expired`, `hold.placed`, `hold.released`, `trace.completed`. Body `{id, type, created_at, tenant_code, data}`. Header `X-Prahari-Webhook-Signature: t=<unix>,v1=<hex HMAC_SHA256(secret, t + "." + body)>`. Delivery by job with retries (S9.14). Destination URLs per tenant must be `https://` (http allowed only when `ENV=dev`), must not resolve to private, loopback or link-local addresses (SSRF guard), and come from an allowlist in tenant settings.
+Events: `payment.released`, `payment.declined`, `payment.expired`, `hold.placed`, `hold.released`, `trace.completed`. Body `{id, type, created_at, tenant_code, data}`. Header `X-Prahari-Webhook-Signature: t=<unix>,v1=<hex HMAC_SHA256(secret, t + "." + body)>`. Delivery by job with retries (S9.14). Destination URLs per tenant must be `https://` (http allowed only when `ENV` is `dev` or `test`), must resolve only to globally routable addresses (SSRF guard), and come from the operator-managed `WEBHOOK_ENDPOINTS_JSON` setting (never from job payloads).
 
 ### S10.6 Permission matrix
 

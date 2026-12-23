@@ -12,7 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from prahari.adapters.db import tables
 from prahari.adapters.db.audit import AuditWriteInput, append_audit_entry
+from prahari.adapters.db.case_note_crypto import encrypt_note_body, read_note_body
 from prahari.adapters.db.uow import tenant_tx
+from prahari.core.crypto import AesGcmKeyring
 from prahari.core.errors import ConflictError, NotFoundError
 from prahari.core.ids import new_id
 from prahari.core.pagination import Page, decode_cursor, encode_cursor
@@ -103,9 +105,11 @@ async def _next_case_number(conn: AsyncConnection, tenant_id: UUID) -> str:
 class PostgresCasesRepository:
     """Tenant-scoped SQLAlchemy Core repository implementing `CasesRepository`."""
 
-    def __init__(self, engine: AsyncEngine, cursor_signing_key: bytes) -> None:
+    def __init__(self, engine: AsyncEngine, cursor_signing_key: bytes, *, keyring: AesGcmKeyring) -> None:
         self._engine = engine
         self._cursor_key = cursor_signing_key
+        # Case-note bodies are encrypted at rest (R13); there is deliberately no plaintext path.
+        self._keyring = keyring
 
     async def upsert_mule_evaluation(self, cmd: UpsertMuleEvalCmd) -> MuleProfileRecord:
         vec = cmd.features
@@ -248,6 +252,20 @@ class PostgresCasesRepository:
                     at=cmd.evaluated_at,
                     details={"severity": severity.value, "score": round(sc.score, 4)},
                 )
+            )
+            await append_audit_entry(
+                conn,
+                AuditWriteInput(
+                    tenant_id=cmd.tenant_id,
+                    occurred_at=cmd.evaluated_at,
+                    actor_type=ActorType.SYSTEM,
+                    actor_id="mule-monitor",
+                    action="case.opened",
+                    entity_type="CASE",
+                    entity_id=str(case_id),
+                    request_id=None,
+                    payload={"severity": severity.value, "score": round(sc.score, 4), "auto": True},
+                ),
             )
 
         alert_id = new_id()
@@ -562,7 +580,9 @@ class PostgresCasesRepository:
                         tenant_id=actor.tenant_id,
                         case_id=case_id,
                         author_user_id=actor.user_id or actor.tenant_id,
-                        body=cmd.initial_note,
+                        body_enc=encrypt_note_body(
+                            self._keyring, tenant_id=actor.tenant_id, body=cmd.initial_note
+                        ),
                         created_at=cmd.at,
                     )
                 )
@@ -652,7 +672,7 @@ class PostgresCasesRepository:
                     tenant_id=r.tenant_id,
                     case_id=r.case_id,
                     author_user_id=r.author_user_id,
-                    body=str(r.body),
+                    body=read_note_body(self._keyring, r),
                     created_at=r.created_at,
                 )
                 for r in (
@@ -712,6 +732,23 @@ class PostgresCasesRepository:
                 msg = "Case not found"
                 raise NotFoundError(msg)
             ensure_case_open(CaseStatus(cur.status))
+            # The assignee must be an active member of the case's tenant. memberships is
+            # tenant-RLS scoped, so another tenant's user is invisible here and gets the
+            # same 404 as a non-existent user (R15).
+            member = (
+                await conn.execute(
+                    select(tables.memberships.c.user_id)
+                    .where(
+                        tables.memberships.c.tenant_id == actor.tenant_id,
+                        tables.memberships.c.user_id == assignee_user_id,
+                        tables.memberships.c.active.is_(True),
+                    )
+                    .limit(1)
+                )
+            ).first()
+            if member is None:
+                msg = "Assignee not found"
+                raise NotFoundError(msg)
 
             nxt_status = (
                 CaseStatus.IN_REVIEW if cur.status == CaseStatus.NEW.value else CaseStatus(cur.status)
@@ -793,7 +830,7 @@ class PostgresCasesRepository:
                     tenant_id=actor.tenant_id,
                     case_id=case_id,
                     author_user_id=author_uuid,
-                    body=body,
+                    body_enc=encrypt_note_body(self._keyring, tenant_id=actor.tenant_id, body=body),
                     created_at=at,
                 )
             )
@@ -808,6 +845,22 @@ class PostgresCasesRepository:
                     at=at,
                     details={"note_id": str(note_id)},
                 )
+            )
+            # R20: audited in the same transaction; the note body itself is not copied into
+            # the audit payload (it can contain customer details).
+            await append_audit_entry(
+                conn,
+                AuditWriteInput(
+                    tenant_id=actor.tenant_id,
+                    occurred_at=at,
+                    actor_type=actor.actor_type,
+                    actor_id=actor.actor_id,
+                    action="case.note_added",
+                    entity_type="CASE",
+                    entity_id=str(case_id),
+                    request_id=actor.request_id,
+                    payload={"note_id": str(note_id)},
+                ),
             )
             return CaseNoteRecord(
                 id=note_id,

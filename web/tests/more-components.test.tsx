@@ -9,6 +9,19 @@ import { PERMISSIONS } from "@/lib/permissions/rbac";
 const mockGet = vi.fn();
 const mockPost = vi.fn();
 
+vi.mock("cytoscape", () => ({
+  default: vi.fn(() => ({
+    on: vi.fn(),
+    destroy: vi.fn(),
+    elements: vi.fn(() => ({
+      removeClass: vi.fn(),
+    })),
+    getElementById: vi.fn(() => ({
+      empty: vi.fn(() => true),
+    })),
+  })),
+}));
+
 vi.mock("@/lib/auth/auth-context", () => ({
   useAuth: () => ({
     me: {

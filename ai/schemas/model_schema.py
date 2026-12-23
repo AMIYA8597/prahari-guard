@@ -28,6 +28,9 @@ class CalibrationMetadata(BaseModel):
     calibration_timestamp: datetime
     brier_score: float
     ece: float
+    # Where brier_score/ece were measured. Never the rows the calibrator was fitted on:
+    # "holdout:<split>" when a held-out split is supplied, else "calibration_out_of_fold".
+    evaluation_split: str | None = None
     calibrator_artifact_path: str | None = None
     calibrator_sha256: str | None = None
 
@@ -78,7 +81,11 @@ class ModelManifest(BaseModel):
     onnx_artifact_sha256: str | None = None
     inference_requirements: dict[str, Any] = Field(default_factory=dict)
     leakage_checks_passed: bool = False
+    # The individual checks behind leakage_checks_passed (name -> {"passed": bool, "detail": str}).
+    leakage_report: dict[str, Any] | None = None
     model_card_path: str | None = None
+    # Who trained/registered the model; the registry refuses approval by the same identity.
+    trained_by: str | None = None
     approval_state: ModelApprovalState = "TRAINED"
     approved_by: str | None = None
     approved_at: datetime | None = None

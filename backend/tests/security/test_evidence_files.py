@@ -16,6 +16,7 @@ from pydantic import SecretStr
 
 from prahari.adapters.auth.rate_limit import InMemoryGcraRateLimiter
 from prahari.adapters.features.memory import InMemoryFeatureStore
+from prahari.adapters.storage import local_evidence
 from prahari.adapters.storage.local_evidence import (
     EICAR_TEST_SIGNATURE,
     FailClosedMalwareScanner,
@@ -23,7 +24,7 @@ from prahari.adapters.storage.local_evidence import (
 )
 from prahari.api.security import JwksVerifier
 from prahari.core.clock import MutableClock
-from prahari.core.errors import NotFoundError
+from prahari.core.errors import ConflictError, NotFoundError
 from prahari.core.ids import new_id
 from prahari.domain.enums import Role, TenantKind
 from prahari.domain.evidence import (
@@ -80,6 +81,11 @@ class FakeEvidenceRepository(EvidenceRepository):
         existing = self._files.get((update_data.tenant_id, update_data.file_id))
         if existing is None:
             raise NotFoundError("Evidence file not found")
+        if (
+            update_data.expected_status is not None
+            and existing.quarantine_status != update_data.expected_status
+        ):
+            raise ConflictError("Evidence file status changed concurrently; reload and retry")
         updated = EvidenceFileRecord(
             id=existing.id,
             tenant_id=existing.tenant_id,
@@ -226,8 +232,11 @@ def test_filename_sanitization_and_magic_byte_validation() -> None:
 
 
 def test_quarantine_fail_closed_when_scanner_unavailable_and_maker_checker_release(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Make "no scanner available" deterministic even on hosts with a ClamAV CLI installed,
+    # so the fail-closed quarantine path is always exercised (never skipped by a branch).
+    monkeypatch.setattr(local_evidence.shutil, "which", lambda _name: None)
     client, case_a, analyst_a, admin_a, dual_user_a, _analyst_b, now, iss = _build_evidence_app(
         tmp_path,
         scanner=FailClosedMalwareScanner(allow_signature_only_when_no_clam=False),
@@ -262,38 +271,64 @@ def test_quarantine_fail_closed_when_scanner_unavailable_and_maker_checker_relea
     file_id = file_data["id"]
     assert file_data["filename"] == "receipt_1_.pdf"
 
-    if file_data["quarantine_status"] != "APPROVED":
-        assert file_data["quarantine_status"] == "QUARANTINED"
-        denied = client.get(f"/v1/evidence/{file_id}/download", headers=analyst_hdrs)
-        assert denied.status_code == 409
+    assert file_data["quarantine_status"] == "QUARANTINED"
+    denied = client.get(f"/v1/evidence/{file_id}/download", headers=analyst_hdrs)
+    assert denied.status_code == 409
 
-        dual_upload = client.post(
-            f"/v1/cases/{case_a}/evidence",
-            headers=dual_hdrs,
-            files={"file": ("dual_note.txt", b"Uploaded by dual-role user\n", "text/plain")},
-        )
-        assert dual_upload.status_code == 201
-        dual_file_id = dual_upload.json()["id"]
-        self_approve = client.post(
-            f"/v1/admin/evidence/{dual_file_id}:scan-result",
-            headers=dual_hdrs,
-            json={"approved": True, "reason": "Self-approve attempt"},
-        )
-        assert self_approve.status_code == 403
+    dual_upload = client.post(
+        f"/v1/cases/{case_a}/evidence",
+        headers=dual_hdrs,
+        files={"file": ("dual_note.txt", b"Uploaded by dual-role user\n", "text/plain")},
+    )
+    assert dual_upload.status_code == 201
+    dual_file_id = dual_upload.json()["id"]
+    self_approve = client.post(
+        f"/v1/admin/evidence/{dual_file_id}:scan-result",
+        headers=dual_hdrs,
+        json={"approved": True, "reason": "Self-approve attempt"},
+    )
+    assert self_approve.status_code == 403
 
-        approve = client.post(
-            f"/v1/admin/evidence/{file_id}:scan-result",
-            headers=admin_hdrs,
-            json={"approved": True, "reason": "Verified clean out-of-band"},
-        )
-        assert approve.status_code == 200
-        assert approve.json()["quarantine_status"] == "APPROVED"
+    approve = client.post(
+        f"/v1/admin/evidence/{file_id}:scan-result",
+        headers=admin_hdrs,
+        json={"approved": True, "reason": "Verified clean out-of-band"},
+    )
+    assert approve.status_code == 200
+    assert approve.json()["quarantine_status"] == "APPROVED"
 
     dl = client.get(f"/v1/evidence/{file_id}/download", headers=analyst_hdrs)
     assert dl.status_code == 200
     assert dl.headers["x-content-type-options"] == "nosniff"
     assert 'attachment; filename="receipt_1_.pdf"' in dl.headers["content-disposition"]
     assert dl.content.startswith(b"%PDF-1.7")
+
+    again = client.post(
+        f"/v1/admin/evidence/{file_id}:scan-result",
+        headers=admin_hdrs,
+        json={"approved": True, "reason": "Second approval"},
+    )
+    assert again.status_code == 409
+
+    # Rejecting an already-approved file must remove the *approved* blob, not the (empty)
+    # quarantine slot, so the payload is really gone and can no longer be served.
+    approved_blob = tmp_path / "approved"
+    assert any(approved_blob.rglob(f"{file_id}.bin"))
+    revoke = client.post(
+        f"/v1/admin/evidence/{file_id}:scan-result",
+        headers=admin_hdrs,
+        json={"approved": False, "reason": "Found malicious on re-review"},
+    )
+    assert revoke.status_code == 200
+    assert revoke.json()["quarantine_status"] == "REJECTED"
+    assert not any(approved_blob.rglob(f"{file_id}.bin"))
+    assert client.get(f"/v1/evidence/{file_id}/download", headers=analyst_hdrs).status_code == 409
+    re_reject = client.post(
+        f"/v1/admin/evidence/{file_id}:scan-result",
+        headers=admin_hdrs,
+        json={"approved": False, "reason": "again"},
+    )
+    assert re_reject.status_code == 409
 
 
 def test_eicar_rejection_and_cross_tenant_evidence_isolation(tmp_path: Path) -> None:
@@ -472,3 +507,18 @@ def test_rejected_evidence_cannot_be_promoted_and_scanner_exception_fails_closed
     assert res_exc.status_code == 201
     assert res_exc.json()["quarantine_status"] == "QUARANTINED"
     assert res_exc.json()["scan_verdict"] == "SCAN_ERROR"
+
+
+async def test_promotion_is_idempotent_after_a_lost_metadata_update(tmp_path: Path) -> None:
+    """A retried approval after the blob moved but the DB update failed must not 404."""
+    store = LocalQuarantinedEvidenceStore(tmp_path)
+    tid, fid = new_id(), new_id()
+    await store.put_quarantined(tenant_id=tid, file_id=fid, payload=b"%PDF-1.7\n")
+    first = await store.promote_to_approved(tenant_id=tid, file_id=fid)
+    assert await store.promote_to_approved(tenant_id=tid, file_id=fid) == first
+    assert await store.read_approved(tenant_id=tid, file_id=fid) == b"%PDF-1.7\n"
+    await store.delete_approved(tenant_id=tid, file_id=fid)
+    with pytest.raises(NotFoundError):
+        await store.read_approved(tenant_id=tid, file_id=fid)
+    with pytest.raises(NotFoundError):
+        await store.promote_to_approved(tenant_id=tid, file_id=fid)

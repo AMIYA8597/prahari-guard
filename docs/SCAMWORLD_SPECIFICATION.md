@@ -1,4 +1,4 @@
-# PRAHARI — ScamWorld Simulator Specification (`scamworld-v1.0.0`)
+# PRAHARI — ScamWorld Simulator Specification (`scamworld-v1.1.0`)
 
 > **Milestone 3 Deliverable** | `ai/simulation/scamworld/`
 
@@ -35,6 +35,18 @@ ScamWorld is PRAHARI's deterministic, configurable UPI-style synthetic financial
 - `SLOW_AND_LOW`: Smaller tickets with 4–14 hour dwell intervals to challenge velocity-only heuristics.
 
 ---
+
+### Shortcut removals in `scamworld-v1.1.0` (2026-12-13)
+`v1.0.0` let a model separate mules from legitimate accounts on generator artefacts rather than
+behaviour. Each fix is covered by `test_scamworld_removes_label_shortcuts`:
+
+| v1.0.0 shortcut | v1.1.0 behaviour |
+| --- | --- |
+| Shared devices/mobiles and `RELATED_TO_ACCOUNT` edges existed only between mules (households: 35% of 12 pairs, devices only) | 10% of legit accounts form household/business pairs that share a device (65%), a mobile (45%) and get a `RELATED_TO_ACCOUNT` edge, at the same per-pair rates as mule rings |
+| Mules had no everyday activity at all | Non-dormant mules transact normally at 0.5× their persona rate |
+| Typologies changed `account_age_days` but not `opened_at` | `opened_at = start_ts − account_age_days` for every account |
+| No legitimate account was dormant; the data started at `start_ts`, so the backend's 90-day dormancy rule could fire for everyone | 3% of accounts are legitimately dormant and reactivate inside the window (credits, often a new phone, slow partial spend: `dormant_legit_reactivation_*`, `HARD_NEGATIVE`); every non-dormant account gets 1–3 transactions in the 60 days before `start_ts` |
+| Dataset manifest was written before `scamworld_config` was attached | The config (including resolved drift parameters and generator version) is passed to the ingester and is in the manifest on disk |
 
 ## 3. Label Separation & Drift Presets
 

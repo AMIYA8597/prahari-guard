@@ -175,6 +175,8 @@ class EvidenceService:
         )
 
         if scan.available and scan.clean:
+            # Blob first, then metadata: promotion is idempotent, so if the metadata update fails
+            # the file stays non-downloadable (status SCANNING) and a manual approval can finish it.
             approved_key = await self._store.promote_to_approved(tenant_id=tenant_id, file_id=file_id)
             return await self._repo.update_scan_status(
                 EvidenceScanUpdate(
@@ -190,6 +192,7 @@ class EvidenceService:
                     reviewed_at=None,
                     audit_actor=scanner_actor,
                     audit_action="evidence.approved",
+                    expected_status=EvidenceQuarantineStatus.SCANNING,
                 )
             )
 
@@ -204,8 +207,10 @@ class EvidenceService:
                 engine=scan.engine,
                 verdict=scan.verdict,
             )
-            await self._store.delete_quarantined(tenant_id=tenant_id, file_id=file_id)
-            return await self._repo.update_scan_status(
+            # Metadata first, then the blob: once REJECTED nothing can download or promote it,
+            # so a failed delete only leaves an inert quarantined blob (logged) rather than a
+            # record pointing at a deleted file.
+            rejected = await self._repo.update_scan_status(
                 EvidenceScanUpdate(
                     tenant_id=tenant_id,
                     file_id=file_id,
@@ -219,8 +224,11 @@ class EvidenceService:
                     reviewed_at=None,
                     audit_actor=scanner_actor,
                     audit_action="evidence.rejected",
+                    expected_status=EvidenceQuarantineStatus.SCANNING,
                 )
             )
+            await self._delete_blob(rejected, previous=EvidenceQuarantineStatus.SCANNING)
+            return rejected
 
         emit_security_event(
             "evidence_quarantined_fail_closed",
@@ -307,6 +315,9 @@ class EvidenceService:
             if record.quarantine_status == EvidenceQuarantineStatus.REJECTED:
                 msg = "Rejected evidence cannot be approved"
                 raise ConflictError(msg)
+            if record.quarantine_status == EvidenceQuarantineStatus.APPROVED:
+                msg = "Evidence is already approved"
+                raise ConflictError(msg)
             approved_key = await self._store.promote_to_approved(tenant_id=tenant_id, file_id=file_id)
             return await self._repo.update_scan_status(
                 EvidenceScanUpdate(
@@ -322,10 +333,13 @@ class EvidenceService:
                     reviewed_at=now,
                     audit_actor=audit_actor,
                     audit_action="evidence.manually_approved",
+                    expected_status=record.quarantine_status,
                 )
             )
 
-        await self._store.delete_quarantined(tenant_id=tenant_id, file_id=file_id)
+        if record.quarantine_status == EvidenceQuarantineStatus.REJECTED:
+            msg = "Evidence is already rejected"
+            raise ConflictError(msg)
         emit_security_event(
             "evidence_manual_rejected",
             outcome="rejected",
@@ -334,7 +348,7 @@ class EvidenceService:
             file_id=str(file_id),
             reviewed_by=actor.principal.principal_id,
         )
-        return await self._repo.update_scan_status(
+        rejected = await self._repo.update_scan_status(
             EvidenceScanUpdate(
                 tenant_id=tenant_id,
                 file_id=file_id,
@@ -348,5 +362,25 @@ class EvidenceService:
                 reviewed_at=now,
                 audit_actor=audit_actor,
                 audit_action="evidence.manually_rejected",
+                expected_status=record.quarantine_status,
             )
         )
+        await self._delete_blob(rejected, previous=record.quarantine_status)
+        return rejected
+
+    async def _delete_blob(self, record: EvidenceFileRecord, *, previous: EvidenceQuarantineStatus) -> None:
+        """Delete a rejected file's blob from the area it was in (approved blobs live elsewhere)."""
+        try:
+            if previous == EvidenceQuarantineStatus.APPROVED:
+                await self._store.delete_approved(tenant_id=record.tenant_id, file_id=record.id)
+            else:
+                await self._store.delete_quarantined(tenant_id=record.tenant_id, file_id=record.id)
+        except Exception as exc:  # the REJECTED status already blocks every read of this blob
+            emit_security_event(
+                "evidence_blob_delete_failed",
+                outcome="orphaned",
+                severity="error",
+                tenant_id=str(record.tenant_id),
+                file_id=str(record.id),
+                error_type=type(exc).__name__,
+            )

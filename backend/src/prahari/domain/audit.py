@@ -70,6 +70,8 @@ class VerifyAuditResult:
     checked_count: int
     broken_at_seq: int | None = None
     reason: str | None = None
+    # Set when the verified window ended before the chain did; resume from this seq.
+    next_from_seq: int | None = None
 
 
 def compute_audit_hash(prev_hash: bytes, body: AuditBody) -> bytes:
@@ -83,22 +85,31 @@ def compute_audit_hash(prev_hash: bytes, body: AuditBody) -> bytes:
     return hashlib.sha256(prev_hash + canonical).digest()
 
 
-def verify_audit_chain(rows: Sequence[AuditChainRow]) -> VerifyAuditResult:
-    """Walk ordered audit rows and detect any broken prev_hash, sequence gap, or modified row."""
-    expected_prev = GENESIS_PREV_HASH
-    expected_seq = 1
+def verify_audit_chain(
+    rows: Sequence[AuditChainRow],
+    *,
+    start_seq: int = 1,
+    start_prev_hash: bytes = GENESIS_PREV_HASH,
+) -> VerifyAuditResult:
+    """Walk ordered audit rows and detect any broken prev_hash, sequence gap, or modified row.
+
+    A window starting after seq 1 is anchored on ``start_prev_hash``, the stored hash of
+    entry ``start_seq - 1``, so long chains can be verified in bounded slices.
+    """
+    expected_prev = start_prev_hash
+    expected_seq = start_seq
     for row in rows:
         if row.seq != expected_seq:
             return VerifyAuditResult(
                 ok=False,
-                checked_count=expected_seq - 1,
+                checked_count=expected_seq - start_seq,
                 broken_at_seq=row.seq,
                 reason=f"expected seq {expected_seq}, found {row.seq}",
             )
         if row.prev_hash != expected_prev:
             return VerifyAuditResult(
                 ok=False,
-                checked_count=expected_seq - 1,
+                checked_count=expected_seq - start_seq,
                 broken_at_seq=row.seq,
                 reason="prev_hash mismatch",
             )
@@ -118,7 +129,7 @@ def verify_audit_chain(rows: Sequence[AuditChainRow]) -> VerifyAuditResult:
         if row.hash != expected_hash:
             return VerifyAuditResult(
                 ok=False,
-                checked_count=expected_seq - 1,
+                checked_count=expected_seq - start_seq,
                 broken_at_seq=row.seq,
                 reason="entry hash mismatch",
             )

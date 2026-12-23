@@ -8,7 +8,7 @@ import pandas as pd
 from ai.features.mule.builder import row_to_mule_feature_vector
 from ai.reproducibility import REPO_ROOT
 from prahari.adapters.models.yaml_loader import load_baseline_mule_model, load_baseline_payer_model
-from prahari.domain.features.schema import FeatureSchemaFs1
+from prahari.domain.features.schema import FeatureSchemaFs1, MuleFeatureVector
 from prahari.domain.scoring import SessionSignals
 
 
@@ -61,6 +61,10 @@ class MuleRulesBaseline:
         cfg_path = REPO_ROOT / "backend" / "config" / "models" / "baseline_mule_v1.yaml"
         self._model = load_baseline_mule_model(str(cfg_path))
         self.model_label = self._model.model_label
+
+    def score_vector(self, vec: MuleFeatureVector) -> float:
+        """Score one backend ``MuleFeatureVector`` exactly as the Layer-1 mule monitor does."""
+        return float(self._model.score(vec).score)
 
     def predict_proba(self, df: pd.DataFrame) -> np.ndarray:
         scores: list[float] = []

@@ -19,7 +19,7 @@
 | FR-11 | Export STR-ready drafts and NCRP-ready reports (structured JSON; not official filing formats). |
 | FR-12 | Keep a tamper-evident, hash-chained audit log per tenant with a verification command. |
 | FR-13 | Manage tenants, users' roles, API clients, policies, model registry and risk feeds through admin APIs. |
-| FR-14 | Provide deterministic demo scenarios (digital arrest, investment scam, mule ring) and a replay CLI for load testing. |
+| FR-14 | Provide deterministic demo scenarios (`digital_arrest`, `mule_ring`, `kirana_fp_guard`) and a replay CLI for load testing. |
 
 ### S1.2 Non-functional requirements
 
@@ -94,7 +94,7 @@ Rationale (ADR-0001): one deployable keeps the free tier viable and makes transa
 - API container on Render (or Hugging Face Spaces), region as close to Mumbai as the free plan allows.
 - Supabase project in Mumbai; the API connects through the **Supavisor pooler in session mode** (IPv4-compatible) as the dedicated role `prahari_api` (username format `prahari_api.<project_ref>`). If transaction mode (port 6543) is ever used, asyncpg's statement cache must be disabled (`statement_cache_size=0`) because prepared statements do not survive transaction pooling.
 - Upstash Redis in Mumbai (TLS `rediss://`).
-- GitHub Actions: CI on every PR; `ticker.yml` every 15 minutes; `keepalive.yml` daily.
+- GitHub Actions: CI on every PR; `ticker.yml` every 5 minutes; `keepalive.yml` every 3 days.
 
 **Production target (for interviews; S15):** separate scoring service pods, Kafka/Redpanda event backbone, Redis Cluster, Postgres with read replicas and partition archiving, object storage + columnar analytics, KMS/HSM for keys, mTLS between services.
 
@@ -103,8 +103,8 @@ Rationale (ADR-0001): one deployable keeps the free tier viable and makes transa
 | Constraint | Design response |
 | --- | --- |
 | No always-on free background worker; free web services sleep when idle | Business deadlines are **data**, not timers: each hold/payment row stores `next_deadline_at`. A sweeper applies every overdue transition idempotently, using the deadline time as the effective time. Triggers: (1) in-process worker loop while the API is awake; (2) `pg_cron` every minute calls `prahari.ping_api_tick()`, which uses `pg_net` to POST a signed request to `/internal/jobs/tick` (waking the API); (3) GitHub Actions cron every 15 minutes as backup. Late processing is recorded as `sweeper_lag_seconds` and, where an SOP SLA was crossed, as a breach. |
-| Supabase free projects pause when idle | `keepalive.yml` calls `/health/ready` (which runs a DB query) daily. |
-| Small database size cap | Monthly partitions; the `prahari archive` CLI exports old partitions to local JSONL and drops them (demo mode only); large simulations live outside the DB. STR/NCRP exports are streamed in the HTTP response, not stored. |
+| Supabase free projects pause when idle | `keepalive.yml` calls `/health/ready` (which runs a DB query) every 3 days. |
+| Small database size cap | Monthly partitions; the `prahari archive` CLI reports which non-audit records are past retention (dry-run only; it exports and drops nothing); large simulations live outside the DB. STR/NCRP exports are streamed in the HTTP response, not stored. |
 | Upstash monthly command cap | One Lua script per scoring call; local benchmarks run against local Redis; feature store can fall back to Postgres. |
 | Cold starts (30–60 s) | Health endpoint warms connections; scoring latency is measured server-side and reported separately from network time. |
 
@@ -172,9 +172,19 @@ Victim's bank posts a complaint with the RRNs of the scam payments. A `trace.run
 
 When a case closes as confirmed mule (or a hold is released as genuine), an outbox event triggers `consortium.share` → hub ingests signal for each identifier `net_id` → recomputes identifier risk and cluster membership (union-find job) → all banks' feature caches pick up the change on next refresh. "Released as genuine" lowers risk so innocent account holders are not blacklisted forever.
 
+Aggregation keeps only the **latest signal per contributing bank** for each identifier, so a bank that later releases a hold as genuine supersedes its own earlier `MULE_CONFIRMED` and one bank cannot inflate a score by repeating itself. `consortium.aggregate` jobs coalesce: a job created before the last recompute started is skipped, because that recompute already saw its signal.
+
 ### F8 — Tick and sweepers
 
 `/internal/jobs/tick` (signed) or the in-process loop: reclaim expired leases → relay outbox → run due jobs (bounded batch) → run sweepers: payment delays/expiries, hold deadlines, notice SLAs, retention purge. Each sweeper processes rows `WHERE next_deadline_at <= now()` in batches with `FOR UPDATE SKIP LOCKED`.
+
+Failure isolation and fairness:
+- Each maintenance step runs guarded: one failing sweeper is logged and the tick still processes jobs.
+- Inside the payment and hold sweepers, each tenant runs in its own transaction and each row in its own **savepoint**. A row that raises is rolled back alone and logged (`payment_sweep_row_failed`, `hold_sweep_row_failed`); a tenant that fails is skipped without stopping the others.
+- The hold budget per tick is shared fairly (each tenant gets at most `ceil(limit / tenants)`), and payments are capped at 500 per tenant per tick, oldest deadline first. Neither a backlog nor a poisoned row can starve other tenants.
+- Retention purge (`RETENTION_*` settings) runs at most once per interval, deleting in batches: finished jobs, published outbox rows, old nonces, expired revoked tokens and expired idempotency keys.
+- `UNDER_REVIEW` payments whose review SLA passes expire on the sweep; jobs are claimed one at a time so each lease starts when its job starts.
+- `POST /v1/audit:verify` is bounded: it verifies at most `limit` entries (≤ 20,000) from `from_seq`, anchored on the stored hash of entry `from_seq - 1`, hashes off the event loop, and returns `next_from_seq` until the chain end.
 
 ### F9 — Investigator draft approval (Layer 2 integration)
 
@@ -190,11 +200,12 @@ Layer 2 agent (machine client with `investigator:read_evidence`, `investigator:w
 | Outbox relay crash | Events remain unpublished; relay retries; consumers dedupe on `event_id` |
 | Redis unavailable or > 25 ms timeout | Scoring enters **degraded mode**: use Postgres fallback for critical features (payee edge, kill switch) within a 40 ms budget; if still unavailable, apply policy `degraded` block (default: allow below ₹10,000 with `DEGRADED_MODE` reason, hold-for-review at or above) and mark `degraded=true` |
 | Model error | Fall back to the previous champion, then to the baseline; never return 5xx from scoring for model failures |
+| ONNX model misconfigured in prod | With `PAYER_MODEL_PROVIDER=onnx` the model is loaded and sha256-verified in the app lifespan. Under `ENV=prod` a missing package, unapproved manifest or checksum mismatch raises and **the API does not start**: an operator sees it immediately instead of a silent switch to the YAML baseline. Non-prod falls back with a logged reason |
 | DB unavailable on scoring | Return `503` with `Retry-After`; the bank orchestrator's documented contract is fail-safe (Layer 3/4 docs); never return a decision that was not persisted when `DECISION_PERSIST_MODE=sync` |
 | Sweeper runs late (API asleep) | Transitions applied with `effective_at = deadline`; `sweeper_lag_seconds` recorded; SOP SLA breaches recorded in `sop_breaches` |
 | Clock skew on signed requests | ±300 s window; nonce cache 10 min |
-| Partition missing for incoming month | `ensure_monthly_partitions` runs daily (pg_cron) and at startup; insert into a missing partition fails loudly (no default partition) and raises an alert metric |
-| Policy activated with a bug | Maker-checker activation; `POST /v1/admin/policies/simulate` replay required before activation (stored evidence of simulation); instant rollback = re-activate previous version |
+| Partition missing for incoming month | the worker calls `prahari.ensure_monthly_partitions` on its first tick and then at most every 6 hours (pg_cron also runs it where available); insert into a missing partition fails loudly (no default partition) and raises an alert metric |
+| Policy activated with a bug | Maker-checker activation; `POST /v1/admin/policies/{version}:simulate` replay required before activation (stored evidence of simulation); instant rollback = re-activate previous version |
 | Audit chain contention | Per-tenant advisory transaction lock while appending; chain verification job alerts on any break |
 
 ## S15. Production scale-out path (interview narrative)
@@ -333,10 +344,10 @@ sequenceDiagram
     participant C as Caller
     participant Auth as api/security.py
     participant DB as Security Definer RPC / AuthRepo
-    C->>Auth: Bearer JWT (User) OR X-Prahari-Key + HMAC Signature (Machine)
+    C->>Auth: Bearer JWT (User) OR Bearer prk_ API key + HMAC Signature (Machine)
     alt JWT User
         Auth->>Auth: Verify JWKS RS256/ES256 or HS256 (iss, aud, exp, nbf)
-        Auth->>DB: user_role_lookup(user_id) -> memberships (never user_metadata)
+        Auth->>DB: memberships_for_user(user_id) RPC (never user_metadata)
     else API Client
         Auth->>Auth: Check +-300s skew, constant-time HMAC(secret), record nonce
         Auth->>DB: Verify API key hash + tenant & scopes

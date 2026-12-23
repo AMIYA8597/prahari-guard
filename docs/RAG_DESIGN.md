@@ -5,7 +5,7 @@
 Every indexed document is assigned an explicit regulatory/authority classification:
 1. `FINAL_OFFICIAL_REGULATION` — binding statutory/regulatory instrument (`is_binding=True`, `is_draft=False`)
 2. `OFFICIAL_GUIDANCE` — official regulator/FIU operational guidance (`is_binding=True`)
-3. `DRAFT_REGULATION` — proposed/draft regulation (e.g., [rbi_draft_2026_09_11.yaml](file:///d:/work/prahari-Guard/backend/config/sop/rbi_draft_2026_09_11.yaml)) — mandatory **`[DRAFT — NON-BINDING]`** prefix (`is_draft=True`, `is_binding=False`)
+3. `DRAFT_REGULATION` — proposed/draft regulation (e.g., [rbi_draft_2026_09_11.yaml](../backend/config/sop/rbi_draft_2026_09_11.yaml)) — mandatory **`[DRAFT — NON-BINDING]`** prefix (`is_draft=True`, `is_binding=False`)
 4. `CONSULTATION_DOCUMENT` — discussion papers / consultation notes — mandatory **`[DRAFT — NON-BINDING]`** prefix
 5. `INTERNAL_POLICY` — bank/Prahari SOPs, Policy DSL YAML, and `sop-interpretation.md` — mandatory **`[INTERNAL POLICY]`** label
 6. `RESEARCH_PUBLICATION` / `OTHER_REFERENCE` — **`[REFERENCE ONLY]`** non-statutory material
@@ -32,5 +32,7 @@ Every indexed document is assigned an explicit regulatory/authority classificati
 Measured across 5 curated compliance & filtering test cases (`evaluate_rag_pipeline`):
 - **`Hit@k`:** `1.0`
 - **`MRR`:** `1.0`
-- **`Filter Compliance Rate`:** `1.0`
-- **`Citation Validity Rate`:** `1.0` (every citation maps to a real retrieved chunk and preserves non-binding draft warnings)
+- **`Filter Compliance Rate`:** `1.0` (computed only over the 2 cases that declare forbidden documents; `None` when no case does)
+- **`Citation Validity Rate`:** `1.0` (every citation maps to a chunk that exists in the store, `store.chunks_by_id()`, and keeps its non-binding draft warning)
+
+Re-run 2026-12-13. The `pmla-fiu-str-playbook` document is classified `INTERNAL_POLICY` (institution `PRAHARI_COMPLIANCE`): it is PRAHARI's own playbook, not FIU-IND guidance.

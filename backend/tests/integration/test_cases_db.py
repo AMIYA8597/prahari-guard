@@ -12,10 +12,12 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from prahari.adapters.db.repositories.cases_repo import PostgresCasesRepository
 from prahari.adapters.db.uow import platform_tx, tenant_tx
+from prahari.core.errors import NotFoundError
+from prahari.domain.enums import ActorType, CaseKind
 from prahari.domain.features import MuleFeatureVector
 from prahari.domain.scoring import ModelScoreResult
-from prahari.ports.cases import UpsertMuleEvalCmd
-from tests.conftest import make_test_settings
+from prahari.ports.cases import CaseActor, CreateCaseCmd, UpsertMuleEvalCmd
+from tests.conftest import make_test_keyring, make_test_settings
 
 
 @pytest.mark.integration
@@ -23,7 +25,7 @@ async def test_cases_and_alerts_rls_roundtrip() -> None:
     """Verify mule evaluation, alert dedupe, case creation, and cross-tenant isolation in Postgres."""
     db_url = os.environ.get("DATABASE_URL") or make_test_settings().DATABASE_URL.get_secret_value()
     engine = create_async_engine(db_url)
-    repo = PostgresCasesRepository(engine, cursor_signing_key=b"c" * 32)
+    repo = PostgresCasesRepository(engine, cursor_signing_key=b"c" * 32, keyring=make_test_keyring())
     t_a = uuid4()
     t_b = uuid4()
     cust_id = uuid4()
@@ -99,5 +101,52 @@ async def test_cases_and_alerts_rls_roundtrip() -> None:
         )
         assert await repo.get_mule_profile(tenant_id=t_a, account_id=acct_id) is not None
         assert await repo.get_mule_profile(tenant_id=t_b, account_id=acct_id) is None
+
+        # Case assignment only accepts active members of the case's own tenant (P1 item 13).
+        user_a, user_b, inactive_a = uuid4(), uuid4(), uuid4()
+        for tid, uid, active in ((t_a, user_a, True), (t_b, user_b, True), (t_a, inactive_a, False)):
+            async with tenant_tx(engine, tid) as conn:
+                await conn.execute(
+                    text(
+                        "INSERT INTO prahari.memberships(tenant_id, user_id, role, display_name, active, "
+                        "created_at) VALUES (:tid, :uid, 'ANALYST', 'Synthetic Analyst', :active, :now)"
+                    ),
+                    {"tid": tid, "uid": uid, "active": active, "now": now},
+                )
+        actor = CaseActor(tenant_id=t_a, actor_type=ActorType.USER, actor_id=str(user_a), user_id=user_a)
+        case = await repo.create_case(
+            CreateCaseCmd(
+                actor=actor,
+                kind=CaseKind.MULE_SUSPECT,
+                priority=2,
+                subject_account_id=acct_id,
+                alert_id=None,
+                initial_note=None,
+                at=now,
+            )
+        )
+        for bad in (user_b, inactive_a, uuid4()):
+            with pytest.raises(NotFoundError):
+                await repo.assign_case(
+                    actor=actor, case_id=case.id, assignee_user_id=bad, expected_version=case.version, at=now
+                )
+        assigned = await repo.assign_case(
+            actor=actor, case_id=case.id, assignee_user_id=user_a, expected_version=case.version, at=now
+        )
+        assert assigned.assignee_user_id == user_a
+
+        # R20 (P4 item 30): auto-opened cases and case notes are audited too.
+        await repo.add_case_note(actor=actor, case_id=case.id, body="Synthetic analyst note", at=now)
+        async with tenant_tx(engine, t_a) as conn:
+            audited = (
+                await conn.execute(
+                    text("SELECT action, actor_type, entity_id FROM prahari.audit_log WHERE tenant_id = :t"),
+                    {"t": t_a},
+                )
+            ).all()
+        actions = {(r.action, r.actor_type) for r in audited}
+        assert ("case.opened", "SYSTEM") in actions  # opened by the mule monitor above
+        assert ("case.note_added", "USER") in actions
+        assert all("Synthetic analyst note" not in str(r) for r in audited)
     finally:
         await engine.dispose()

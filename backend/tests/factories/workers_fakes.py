@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -106,72 +107,57 @@ class InMemoryJobQueueRepository:
         reclaimed = 0
         for jid, j in list(self.jobs.items()):
             if j.status is JobStatus.RUNNING and j.locked_until is not None and j.locked_until < now:
-                self.jobs[jid] = JobRecord(
-                    id=j.id,
-                    tenant_id=j.tenant_id,
-                    kind=j.kind,
-                    payload=j.payload,
-                    status=JobStatus.QUEUED,
-                    priority=j.priority,
-                    run_at=j.run_at,
-                    attempts=j.attempts,
-                    max_attempts=j.max_attempts,
+                exhausted = j.attempts >= j.max_attempts
+                self.jobs[jid] = replace(
+                    j,
+                    status=JobStatus.DEAD if exhausted else JobStatus.QUEUED,
                     locked_by=None,
                     locked_until=None,
-                    last_error=j.last_error,
-                    dedupe_key=j.dedupe_key,
-                    created_at=j.created_at,
-                    finished_at=j.finished_at,
+                    last_error=(
+                        "LeaseExpired: worker lease expired on the final attempt"
+                        if exhausted
+                        else j.last_error
+                    ),
+                    finished_at=now if exhausted else j.finished_at,
                 )
                 reclaimed += 1
         return reclaimed
 
-    async def mark_job_succeeded(self, *, job_id: UUID, now: datetime) -> None:
-        j = self.jobs[job_id]
-        self.jobs[job_id] = JobRecord(
-            id=j.id,
-            tenant_id=j.tenant_id,
-            kind=j.kind,
-            payload=j.payload,
-            status=JobStatus.SUCCEEDED,
-            priority=j.priority,
-            run_at=j.run_at,
-            attempts=j.attempts,
-            max_attempts=j.max_attempts,
-            locked_by=None,
-            locked_until=None,
-            last_error=j.last_error,
-            dedupe_key=j.dedupe_key,
-            created_at=j.created_at,
-            finished_at=now,
+    def _held(self, job_id: UUID, worker_id: str) -> JobRecord | None:
+        j = self.jobs.get(job_id)
+        if j is None or j.status is not JobStatus.RUNNING or j.locked_by != worker_id:
+            return None
+        return j
+
+    async def mark_job_succeeded(self, *, job_id: UUID, worker_id: str, now: datetime) -> bool:
+        j = self._held(job_id, worker_id)
+        if j is None:
+            return False
+        self.jobs[job_id] = replace(
+            j, status=JobStatus.SUCCEEDED, locked_by=None, locked_until=None, finished_at=now
         )
+        return True
 
     async def mark_job_failed(
         self,
         *,
         job_id: UUID,
+        worker_id: str,
         next_run_at: datetime | None,
-        terminal_dead: bool,
         error: str,
         now: datetime,
-    ) -> JobStatus:
-        j = self.jobs[job_id]
-        next_status = JobStatus.DEAD if terminal_dead or next_run_at is None else JobStatus.QUEUED
-        self.jobs[job_id] = JobRecord(
-            id=j.id,
-            tenant_id=j.tenant_id,
-            kind=j.kind,
-            payload=j.payload,
+    ) -> JobStatus | None:
+        j = self._held(job_id, worker_id)
+        if j is None:
+            return None
+        next_status = JobStatus.DEAD if next_run_at is None else JobStatus.QUEUED
+        self.jobs[job_id] = replace(
+            j,
             status=next_status,
-            priority=j.priority,
-            run_at=next_run_at if next_run_at is not None and next_status is JobStatus.QUEUED else j.run_at,
-            attempts=j.attempts,
-            max_attempts=j.max_attempts,
+            run_at=next_run_at if next_run_at is not None else j.run_at,
             locked_by=None,
             locked_until=None,
             last_error=error,
-            dedupe_key=j.dedupe_key,
-            created_at=j.created_at,
             finished_at=now if next_status is JobStatus.DEAD else None,
         )
         return next_status
@@ -218,7 +204,11 @@ class InMemoryJobQueueRepository:
 
         swept = 0
         for (tid, did), dec in list(self._payments.decisions.items()):
-            if dec.state not in (PaymentState.DELAYED, PaymentState.AWAITING_TRUSTED_CONFIRMATION):
+            if dec.state not in (
+                PaymentState.DELAYED,
+                PaymentState.AWAITING_TRUSTED_CONFIRMATION,
+                PaymentState.UNDER_REVIEW,
+            ):
                 continue
             if dec.next_deadline_at is None or dec.next_deadline_at > now:
                 continue
@@ -236,6 +226,7 @@ class InMemoryJobQueueRepository:
                     release_at=dec.release_at,
                     confirm_expires_at=dec.confirm_expires_at,
                     has_delay_obligation=("DELAY" in dec.obligations),
+                    review_due_at=dec.next_deadline_at,
                 )
             )
             topic = "payment.released" if tr.to_state is PaymentState.APPROVED else "payment.expired"

@@ -18,7 +18,7 @@ from ai.rag import (
     evaluate_rag_pipeline,
     load_prahari_policy_corpus,
 )
-from ai.reproducibility import AI_ROOT
+from ai.reproducibility import AI_ROOT, portable_artifact_ref
 from ai.scripts.generate_drift_report import run_drift_monitoring_demo
 from prahari.domain.features.schema import FeatureSchemaFs1
 from prahari.domain.scoring import SessionSignals
@@ -55,6 +55,9 @@ def benchmark_payer_inference_latency(*, n_iters: int = 250) -> dict[str, float]
         session=SessionSignals(on_active_call=True, call_duration_seconds=360, screen_share_active=True),
         event_ts=now,
     )
+    if provider._loaded is None:  # never time the YAML fallback and report it as ONNX latency
+        msg = f"Payer model failed to load; refusing to benchmark the fallback: {provider._load_error}"
+        raise RuntimeError(msg)
     # Warm-up
     for _ in range(10):
         provider.score_payment_sync(ctx)
@@ -62,8 +65,11 @@ def benchmark_payer_inference_latency(*, n_iters: int = 250) -> dict[str, float]
     times_ms: list[float] = []
     for _ in range(n_iters):
         t0 = perf_counter()
-        _ = provider.score_payment_sync(ctx)
+        res = provider.score_payment_sync(ctx)
         times_ms.append((perf_counter() - t0) * 1000.0)
+        if res.status != "AVAILABLE":
+            msg = f"Benchmark iteration used {res.status}; latency would not describe the model"
+            raise RuntimeError(msg)
 
     arr = np.asarray(times_ms, dtype=float)
     return {
@@ -99,7 +105,10 @@ async def run_all_evaluations() -> dict[str, object]:
         "onnx_export_verification": _load_json_if_exists("onnx_export_verification.json"),
         "rag_evaluation": rag_eval.model_dump(mode="json"),
         "investigator_benchmark": inv_eval.model_dump(mode="json"),
-        "drift_report_paths": {"json": drift_json, "md": drift_md},
+        "drift_report_paths": {
+            "json": portable_artifact_ref(drift_json),
+            "md": portable_artifact_ref(drift_md),
+        },
     }
     out = AI_ROOT / "artifacts" / "reports" / "full_evaluation_summary.json"
     out.write_text(json.dumps(summary, indent=2), encoding="utf-8")

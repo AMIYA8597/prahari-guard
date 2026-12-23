@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from prahari.api.schemas.ingest import (
+from prahari.application.ingest.schemas import (
     AddVpaRequest,
     AddVpaResponse,
     BatchItemResult,
@@ -369,8 +369,13 @@ class RiskFeedService:
 
     repo: RiskFeedRepository
     settings: Settings
+    key_provider: KeyProvider | None = None
 
     def _consortium(self) -> ConsortiumHasher:
+        # Same key source as ingest; otherwise a KMS-backed deployment would hash feed
+        # mobiles with different keys and the net_ids would never match.
+        if self.key_provider is not None:
+            return self.key_provider.get_consortium_hasher()
         return ConsortiumHasher(self.settings.consortium_keys, self.settings.CONSORTIUM_ACTIVE_KID)
 
     async def upsert_mobile_risk(self, payload: MobileRiskBulkRequest) -> RiskFeedBulkResponse:

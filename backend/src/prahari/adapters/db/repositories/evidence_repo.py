@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from prahari.adapters.db import tables
 from prahari.adapters.db.audit import AuditWriteInput, append_audit_entry
 from prahari.adapters.db.uow import tenant_tx
-from prahari.core.errors import NotFoundError
+from prahari.core.errors import ConflictError, NotFoundError
 from prahari.domain.enums import ActorType
 from prahari.domain.evidence import EvidenceQuarantineStatus
 from prahari.ports.evidence import (
@@ -152,16 +152,17 @@ class PostgresEvidenceRepository(EvidenceRepository):
             return [_row_to_record(r) for r in rows]
 
     async def update_scan_status(self, update_data: EvidenceScanUpdate) -> EvidenceFileRecord:
+        conds = [
+            tables.evidence_files.c.tenant_id == update_data.tenant_id,
+            tables.evidence_files.c.id == update_data.file_id,
+        ]
+        if update_data.expected_status is not None:
+            conds.append(tables.evidence_files.c.quarantine_status == update_data.expected_status.value)
         async with tenant_tx(self._engine, update_data.tenant_id) as conn:
             row = (
                 await conn.execute(
                     update(tables.evidence_files)
-                    .where(
-                        and_(
-                            tables.evidence_files.c.tenant_id == update_data.tenant_id,
-                            tables.evidence_files.c.id == update_data.file_id,
-                        )
-                    )
+                    .where(and_(*conds))
                     .values(
                         quarantine_status=update_data.status.value,
                         storage_key=update_data.storage_key,
@@ -176,8 +177,19 @@ class PostgresEvidenceRepository(EvidenceRepository):
                 )
             ).first()
             if row is None:
-                msg = "Evidence file not found"
-                raise NotFoundError(msg)
+                exists = (
+                    await conn.execute(
+                        select(tables.evidence_files.c.id).where(
+                            tables.evidence_files.c.tenant_id == update_data.tenant_id,
+                            tables.evidence_files.c.id == update_data.file_id,
+                        )
+                    )
+                ).first()
+                if exists is None:
+                    msg = "Evidence file not found"
+                    raise NotFoundError(msg)
+                msg = "Evidence file status changed concurrently; reload and retry"
+                raise ConflictError(msg)
             await append_audit_entry(
                 conn,
                 AuditWriteInput(

@@ -122,6 +122,16 @@ def test_t_feat_05_lua_script_contains_every_schema_field_and_null_handling() ->
         assert f"{field_name} =" in lua_src, f"{field_name} missing in features_v1.lua"
 
 
+def _trim_buckets(h: dict[str, str], min_bucket: int) -> None:
+    for f in [f for f in h if int(f.split(":", 1)[1]) < min_bucket]:
+        del h[f]
+
+
+def _evict_oldest_edge(eh: dict[str, str], *, keep: str) -> None:
+    oldest = min((f for f in eh if f != keep), key=lambda f: json.loads(eh[f])["last_paid_ms"])
+    del eh[oldest]
+
+
 class _FakeRedisClient:
     """Minimal async Redis stub testing EVALSHA, NOSCRIPT reload, HLL, and hash operations."""
 
@@ -137,6 +147,21 @@ class _FakeRedisClient:
         self.script_loads += 1
         return f"sha_{self.script_loads}"
 
+    def _eval_attempt(self, keys: tuple[str, ...], args: tuple[str, ...]) -> bytes:
+        z_key, h_key = keys
+        at_ms, member, cutoff_str, bucket, amt_str, is_new, min_bucket = args
+        cutoff = float(cutoff_str)
+        self.zsets.setdefault(z_key, []).append((float(at_ms), member))
+        self.zsets[z_key] = [(s, m) for s, m in self.zsets[z_key] if s > cutoff]
+        h = self.hashes.setdefault(h_key, {})
+        if f"c:{bucket}" not in h:  # mirrors the Lua trim on the first write of a new bucket
+            _trim_buckets(h, int(min_bucket))
+        h[f"c:{bucket}"] = str(int(h.get(f"c:{bucket}", "0")) + 1)
+        h[f"s:{bucket}"] = str(int(h.get(f"s:{bucket}", "0")) + int(amt_str))
+        if is_new == "1":
+            h[f"np:{bucket}"] = str(int(h.get(f"np:{bucket}", "0")) + 1)
+        return b"1"
+
     async def evalsha(self, _sha: str, numkeys: int, *keys_and_args: str) -> bytes:
         self.evalsha_calls += 1
         if self.raise_noscript_once:
@@ -146,21 +171,11 @@ class _FakeRedisClient:
         keys = keys_and_args[:numkeys]
         args = keys_and_args[numkeys:]
         if len(keys) == 2 and keys[0].startswith("vel:"):
-            z_key, h_key = keys
-            at_ms, member, cutoff_str, bucket, amt_str, is_new = args
-            cutoff = float(cutoff_str)
-            self.zsets.setdefault(z_key, []).append((float(at_ms), member))
-            self.zsets[z_key] = [(s, m) for s, m in self.zsets[z_key] if s > cutoff]
-            h = self.hashes.setdefault(h_key, {})
-            h[f"c:{bucket}"] = str(int(h.get(f"c:{bucket}", "0")) + 1)
-            h[f"s:{bucket}"] = str(int(h.get(f"s:{bucket}", "0")) + int(amt_str))
-            if is_new == "1":
-                h[f"np:{bucket}"] = str(int(h.get(f"np:{bucket}", "0")) + 1)
-            return b"1"
+            return self._eval_attempt(keys, args)
 
         if len(keys) == 2 and keys[0].startswith("welford:"):
             welford_key, edges_key = keys
-            x_str, payee_hex, amt_str, at_ms = args
+            x_str, payee_hex, amt_str, at_ms, max_edges = args
             x = float(x_str)
             wh = self.hashes.setdefault(welford_key, {})
             n = int(wh.get("n", "0")) + 1
@@ -179,6 +194,8 @@ class _FakeRedisClient:
             edge["total_paise"] = int(edge.get("total_paise", 0)) + int(amt_str)
             edge["last_paid_ms"] = int(at_ms)
             eh[payee_hex] = json.dumps(edge)
+            if len(eh) > int(max_edges):  # mirrors the Lua least-recently-paid eviction
+                _evict_oldest_edge(eh, keep=payee_hex)
             return b"1"
 
         now_ms = int(args[0])
@@ -615,9 +632,9 @@ async def test_postgres_feature_store_with_stub_engine() -> None:
             [SimpleNamespace(id=payee_acct_id, opened_at=now - timedelta(days=45), account_type="SAVINGS")]
         ),  # payee_acct
         _FakeResult([SimpleNamespace(score=0.61)]),  # mule_score
-        _FakeResult([SimpleNamespace(risk_level="SUSPECT")]),  # consortium
-        _FakeResult([SimpleNamespace(level="HIGH", expires_at=now + timedelta(days=1))]),  # mobile_risk
-        _FakeResult([SimpleNamespace(net_id=payee_net_id)]),  # revoked_mobiles
+        _FakeResult(
+            [SimpleNamespace(risk_level="SUSPECT", mobile_risk_level="HIGH", revoked=True)]
+        ),  # consortium_lookup: level, mobile risk and revocation in one call
     ]
 
     results_mule = [

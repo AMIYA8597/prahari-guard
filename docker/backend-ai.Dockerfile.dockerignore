@@ -1,0 +1,24 @@
+# Build context for docker/backend-ai.Dockerfile is the repo root: allow-list only what the
+# image needs (BuildKit picks up <Dockerfile>.dockerignore next to the Dockerfile).
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/README.md
+!backend/src
+!backend/config
+!ai
+!docs/sop-interpretation.md
+
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+ai/.venv
+ai/tests
+ai/data
+ai/scripts
+ai/prahari_ai.egg-info
+ai/.mypy_cache
+ai/.ruff_cache
+ai/.pytest_cache
+ai/artifacts/reports

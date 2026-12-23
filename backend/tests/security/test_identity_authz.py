@@ -16,9 +16,9 @@ from prahari.application.authz import authorize
 from prahari.core.clock import MutableClock
 from prahari.core.errors import ForbiddenError, NotFoundError
 from prahari.domain.authz import AuthzContext, AuthzResource, Permission, Principal
-from prahari.domain.enums import PolicyStatus, Role, TenantKind
+from prahari.domain.enums import ActorType, PolicyStatus, Role, TenantKind
 from prahari.main import create_app
-from prahari.ports.payments import PolicyRecord
+from prahari.ports.payments import ActorContext, PolicyRecord
 from tests.conftest import make_test_settings
 from tests.factories.auth_fakes import FakeAuthRepository, FakeIdempotencyStore, FakeNonceStore
 from tests.factories.cases_fakes import InMemoryCasesRepository
@@ -293,7 +293,9 @@ async def test_sec006_policy_retired_sod_and_draft_self_approval_blocked() -> No
             approved_by=None,
             created_at=clock.now(),
             activated_at=None,
-        )
+        ),
+        actor=ActorContext(tenant_id=t_bank, actor_type=ActorType.USER, actor_id=str(u_creator)),
+        at=clock.now(),
     )
     tok_other = _mint_hs_jwt(
         u_other_admin,

@@ -27,6 +27,7 @@ import {
   type EvidenceBundleOut,
   type EvidenceItemOut,
 } from "@/types/api/contracts";
+import { apiPath } from "@/lib/api/path";
 
 interface EditableClaim {
   text: string;
@@ -67,7 +68,7 @@ export function InvestigatorPanel({
     queryKey: queryKeys.evidenceBundle(caseId),
     enabled: canReadEvidence,
     queryFn: () =>
-      apiClient.get<EvidenceBundleOut>(`/v1/investigator/cases/${caseId}/evidence-bundle`, {
+      apiClient.get<EvidenceBundleOut>(apiPath`/v1/investigator/cases/${caseId}/evidence-bundle`, {
         schema: EvidenceBundleOutSchema,
       }),
   });
@@ -76,7 +77,7 @@ export function InvestigatorPanel({
     queryKey: queryKeys.caseDrafts(caseId),
     enabled: canReadEvidence,
     queryFn: () =>
-      apiClient.get<AiDraftListOut>(`/v1/investigator/cases/${caseId}/drafts`, {
+      apiClient.get<AiDraftListOut>(apiPath`/v1/investigator/cases/${caseId}/drafts`, {
         schema: AiDraftListOutSchema,
       }),
   });
@@ -84,7 +85,7 @@ export function InvestigatorPanel({
   const generateServerDraftMut = useMutation({
     mutationFn: () =>
       apiClient.post<AiDraftOut>(
-        `/v1/investigator/cases/${caseId}/drafts:generate`,
+        apiPath`/v1/investigator/cases/${caseId}/drafts:generate`,
         {
           kind: draftKind,
           language,
@@ -168,12 +169,15 @@ export function InvestigatorPanel({
   const persistDraftMut = useMutation({
     mutationFn: () =>
       apiClient.post<AiDraftOut>(
-        `/v1/investigator/cases/${caseId}/drafts`,
+        apiPath`/v1/investigator/cases/${caseId}/drafts`,
         {
           kind: draftKind,
           language,
-          model: "prahari-grounded-investigator-v1",
-          prompt_version: "inv-prompt-v1",
+          // Honest provenance (R1): this body was assembled in the browser from the evidence
+          // bundle and/or edited by the analyst; it is never attributed to an AI model. Drafts
+          // produced by the model are persisted server-side by `drafts:generate`.
+          model: "analyst-composed:evidence-template",
+          prompt_version: "web-template-v1",
           content: {
             body: draftBody,
             claims: claims.map((c) => ({
@@ -194,7 +198,7 @@ export function InvestigatorPanel({
       const targetId = submittedDraft?.id || manualDraftId.trim();
       if (!targetId) throw new Error("No draft ID provided for review");
       return apiClient.post<AiDraftOut>(
-        `/v1/investigator/drafts/${targetId}:${action}`,
+        apiPath`/v1/investigator/drafts/${targetId}:${action}`,
         { comment: comment || null },
         { schema: AiDraftOutSchema },
       );

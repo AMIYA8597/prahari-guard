@@ -23,6 +23,7 @@ import { formatPaiseToInr } from "@/lib/formatters/money";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions/rbac";
 import { queryKeys } from "@/lib/query/query-keys";
 import { PaymentDecisionDetailOutSchema, type PaymentDecisionDetailOut } from "@/types/api/contracts";
+import { apiPath } from "@/lib/api/path";
 
 export default function PaymentDetailPage() {
   const params = useParams<{ paymentId: string }>();
@@ -37,7 +38,7 @@ export default function PaymentDetailPage() {
     queryKey: queryKeys.payment(paymentId),
     enabled: hasPermission(me?.permissions, PERMISSIONS.PAYMENTS_READ),
     queryFn: () =>
-      apiClient.get<PaymentDecisionDetailOut>(`/v1/payments/${paymentId}`, {
+      apiClient.get<PaymentDecisionDetailOut>(apiPath`/v1/payments/${paymentId}`, {
         schema: PaymentDecisionDetailOutSchema,
       }),
   });
@@ -45,7 +46,7 @@ export default function PaymentDetailPage() {
   const reviewMut = useMutation({
     mutationFn: ({ decision, reason }: { decision: "RELEASE" | "DECLINE"; reason: string }) =>
       apiClient.post<PaymentDecisionDetailOut>(
-        `/v1/payments/${paymentId}/review`,
+        apiPath`/v1/payments/${paymentId}/review`,
         { decision, reason },
         { schema: PaymentDecisionDetailOutSchema },
       ),

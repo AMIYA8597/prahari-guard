@@ -8,7 +8,7 @@
 2. **Machine auth:** S9.18; keys hashed with a server pepper; signing secrets encrypted; rotation by creating a new client and revoking the old.
 3. **Authorisation:** permission check per route + tenant scoping + RLS; 404 for cross-tenant objects; maker-checker on holds (account scope), policies, STR approval.
 4. **Database:** dedicated login roles with RLS forced; no `service_role` in the API; schema not exposed via PostgREST; append-only triggers; `search_path=''` on security-definer functions.
-5. **Input handling:** strict Pydantic models (`extra="forbid"`, lengths, ranges, regexes); body size limit 1 MB (5 MB for batch); JSON depth limit; no user-controlled template rendering; sandboxed Jinja.
+5. **Input handling:** strict Pydantic models (`extra="forbid"`, lengths, ranges, regexes); body size limit 1 MB (5 MB for batch) (no separate JSON nesting-depth limit is enforced); no user-controlled template rendering; sandboxed Jinja.
 6. **Secrets:** `SecretStr`; `.env` git-ignored; `.env.example` with placeholders; detect-secrets pre-commit + gitleaks in CI; Vault for DB-side secrets.
 7. **Crypto:** AES-256-GCM with random 96-bit nonces and key IDs (rotation-ready); HMAC-SHA256 blind indexes with a separate key; consortium key held only by the hub configuration; all comparisons constant-time.
 8. **Transport and headers:** HTTPS only outside dev; HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Cache-Control: no-store` on API responses; strict CORS allowlist (the Layer 3 origin only).

@@ -21,6 +21,15 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "backend" / "src"))
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
+from tests.factories.auth_fakes import FakeAuthRepository, FakeIdempotencyStore, FakeNonceStore  # noqa: E402
+from tests.factories.cases_fakes import InMemoryCasesRepository  # noqa: E402
+from tests.factories.consortium_fakes import InMemoryConsortiumRepository  # noqa: E402
+from tests.factories.dashboard_fakes import InMemoryDashboardRepository  # noqa: E402
+from tests.factories.holds_fakes import FakeAccountMeta, InMemoryHoldsRepository  # noqa: E402
+from tests.factories.investigator_fakes import InMemoryInvestigatorRepository  # noqa: E402
+from tests.factories.payments_fakes import InMemoryPaymentsRepository  # noqa: E402
+from tests.factories.trace_fakes import InMemoryTraceRepository  # noqa: E402
+
 from prahari.adapters.auth.rate_limit import InMemoryGcraRateLimiter  # noqa: E402
 from prahari.adapters.auth.token_revocation import InMemoryTokenRevocationStore  # noqa: E402
 from prahari.adapters.features.memory import InMemoryFeatureStore  # noqa: E402
@@ -65,13 +74,6 @@ from prahari.ports.investigator import CreateDraftCmd, InvestigatorActor  # noqa
 from prahari.ports.payments import PaymentDecisionRecord, PaymentEventRecord  # noqa: E402
 from prahari.ports.trace import CreateComplaintCmd, TraceActor  # noqa: E402
 from prahari.settings import Settings  # noqa: E402
-from tests.factories.auth_fakes import FakeAuthRepository, FakeIdempotencyStore, FakeNonceStore  # noqa: E402
-from tests.factories.cases_fakes import InMemoryCasesRepository  # noqa: E402
-from tests.factories.consortium_fakes import InMemoryConsortiumRepository  # noqa: E402
-from tests.factories.holds_fakes import FakeAccountMeta, InMemoryHoldsRepository  # noqa: E402
-from tests.factories.investigator_fakes import InMemoryInvestigatorRepository  # noqa: E402
-from tests.factories.payments_fakes import InMemoryPaymentsRepository  # noqa: E402
-from tests.factories.trace_fakes import InMemoryTraceRepository  # noqa: E402
 
 _HS_SECRET = "e2e-test-hs256-secret-32-bytes-minimum!"  # noqa: S105  # pragma: allowlist secret
 
@@ -210,7 +212,10 @@ async def _build_app() -> Any:
 
     auth_repo.memberships[(TENANT_PRBA, USER_ANALYST_A, Role.ANALYST)] = ("Aarav Analyst (PRBA)", True)
     auth_repo.memberships[(TENANT_PRBA, USER_NODAL_A, Role.NODAL_OFFICER)] = ("Meera Nodal (PRBA)", True)
-    auth_repo.memberships[(TENANT_PRBA, USER_COMPLIANCE_A, Role.COMPLIANCE_OFFICER)] = ("Kabir Compliance (PRBA)", True)
+    auth_repo.memberships[(TENANT_PRBA, USER_COMPLIANCE_A, Role.COMPLIANCE_OFFICER)] = (
+        "Kabir Compliance (PRBA)",
+        True,
+    )
     auth_repo.memberships[(TENANT_PRBA, USER_ADMIN_A, Role.BANK_ADMIN)] = ("Rohan Admin (PRBA)", True)
     auth_repo.memberships[(TENANT_PRBB, USER_ANALYST_B, Role.ANALYST)] = ("Priya Analyst (PRBB)", True)
     auth_repo.memberships[(TENANT_HUB, USER_CONSORTIUM, Role.CONSORTIUM_OPERATOR)] = ("Hub Operator", True)
@@ -356,9 +361,15 @@ async def _build_app() -> Any:
 
     # Seed Graph & Golden-Hour Trace in PRBA
     trace_repo.seed_customer(TENANT_PRBA, "CIF-PRBA-000001", cust_victim_id)
-    trace_repo.seed_account(tenant_id=TENANT_PRBA, account_id=ACCT_A_VICTIM, bank_code="PRBA", balance_paise=10_000_000)
-    trace_repo.seed_account(tenant_id=TENANT_PRBA, account_id=ACCT_A_MULE, bank_code="PRBA", balance_paise=32_000_000)
-    trace_repo.seed_account(tenant_id=TENANT_PRBA, account_id=ACCT_A_HOP2, bank_code="PRBA", balance_paise=16_000_000)
+    trace_repo.seed_account(
+        tenant_id=TENANT_PRBA, account_id=ACCT_A_VICTIM, bank_code="PRBA", balance_paise=10_000_000
+    )
+    trace_repo.seed_account(
+        tenant_id=TENANT_PRBA, account_id=ACCT_A_MULE, bank_code="PRBA", balance_paise=32_000_000
+    )
+    trace_repo.seed_account(
+        tenant_id=TENANT_PRBA, account_id=ACCT_A_HOP2, bank_code="PRBA", balance_paise=16_000_000
+    )
     trace_repo.seed_txn(
         tenant_id=TENANT_PRBA,
         account_id=ACCT_A_VICTIM,
@@ -399,7 +410,12 @@ async def _build_app() -> Any:
     )
     _, seeded_trace = await trace_repo.create_complaint(
         CreateComplaintCmd(
-            actor=TraceActor(tenant_id=TENANT_PRBA, actor_type=ActorType.USER, actor_id=str(USER_ANALYST_A), user_id=USER_ANALYST_A),
+            actor=TraceActor(
+                tenant_id=TENANT_PRBA,
+                actor_type=ActorType.USER,
+                actor_id=str(USER_ANALYST_A),
+                user_id=USER_ANALYST_A,
+            ),
             complaint_ref="NCRP-E2E-001",
             customer_ref="CIF-PRBA-000001",
             reported_at=now - timedelta(minutes=10),
@@ -531,20 +547,31 @@ async def _build_app() -> Any:
     _, nid2 = hasher.net_id(IdentifierType.VPA, "mule2@prbb")
     await consortium_repo.share_signal(
         ShareSignalCmd(
-            actor=ConsortiumActor(tenant_id=TENANT_PRBA, actor_type=ActorType.API_CLIENT, actor_id="cli-a", user_id=None),
+            actor=ConsortiumActor(
+                tenant_id=TENANT_PRBA, actor_type=ActorType.API_CLIENT, actor_id="cli-a", user_id=None
+            ),
             key_id="c1",
             net_id=nid1,
             id_type=IdentifierType.VPA,
             signal=ConsortiumSignal.MULE_CONFIRMED,
             score=Decimal("0.92"),
             evidence_ref=str(case_a.id),
-            links=(LinkInput(net_id_a=nid1, net_id_b=nid2, link_type=ConsortiumLinkType.SHARED_DEVICE, weight=Decimal("1.0")),),
+            links=(
+                LinkInput(
+                    net_id_a=nid1,
+                    net_id_b=nid2,
+                    link_type=ConsortiumLinkType.SHARED_DEVICE,
+                    weight=Decimal("1.0"),
+                ),
+            ),
             now=now - timedelta(minutes=4),
         )
     )
     await consortium_repo.share_signal(
         ShareSignalCmd(
-            actor=ConsortiumActor(tenant_id=TENANT_PRBB, actor_type=ActorType.API_CLIENT, actor_id="cli-b", user_id=None),
+            actor=ConsortiumActor(
+                tenant_id=TENANT_PRBB, actor_type=ActorType.API_CLIENT, actor_id="cli-b", user_id=None
+            ),
             key_id="c1",
             net_id=nid2,
             id_type=IdentifierType.VPA,
@@ -572,6 +599,12 @@ async def _build_app() -> Any:
     app.state.trace_repo = trace_repo
     app.state.consortium_repo = consortium_repo
     app.state.investigator_repo = investigator_repo
+    app.state.dashboard_repo = InMemoryDashboardRepository(
+        cases_repo=cases_repo,
+        holds_repo=holds_repo,
+        payments_repo=payments_repo,
+        trace_repo=trace_repo,
+    )
 
     evidence_dir = Path(tempfile.mkdtemp(prefix="prahari_e2e_ev_"))
     app.state.evidence_repo = _E2EEvidenceRepository(cases_repo)

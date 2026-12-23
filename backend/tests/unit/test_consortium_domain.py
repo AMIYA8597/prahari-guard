@@ -114,3 +114,28 @@ def test_lookup_batch_cap_t_con_04() -> None:
         validate_lookup_batch_size(0)
     with pytest.raises(ValidationError):
         validate_lookup_batch_size(501)
+
+
+def test_one_bank_repeating_a_signal_counts_once_with_its_latest_opinion() -> None:
+    """P2 item 20: repeated reports from a single bank cannot escalate an identifier alone."""
+    t0 = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
+    b1, b2 = uuid4(), uuid4()
+    spam = [
+        SignalSample(b1, ConsortiumSignal.MULE_SUSPECT, None, t0 + timedelta(minutes=i)) for i in range(5)
+    ]
+    agg = aggregate_identifier_risk(spam)
+    assert agg.score == Decimal("0.4500")
+    assert agg.risk_level is ConsortiumRiskLevel.SUSPECT
+    assert agg.reporting_banks == 1
+
+    # Two independent banks do corroborate each other.
+    both = aggregate_identifier_risk([*spam, SignalSample(b2, ConsortiumSignal.MULE_SUSPECT, None, t0)])
+    assert both.score == Decimal("0.9000")
+    assert both.risk_level is ConsortiumRiskLevel.CONFIRMED_MULE
+
+    # A bank that later releases the account as genuine replaces its earlier suspicion.
+    retracted = aggregate_identifier_risk(
+        [*spam, SignalSample(b1, ConsortiumSignal.RELEASED_GENUINE, None, t0 + timedelta(hours=1))]
+    )
+    assert retracted.score == Decimal("0.0000")
+    assert retracted.risk_level is ConsortiumRiskLevel.CLEARED

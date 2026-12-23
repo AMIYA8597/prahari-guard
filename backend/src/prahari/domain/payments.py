@@ -69,6 +69,8 @@ class PaymentTransitionInput:
     release_at: datetime | None
     confirm_expires_at: datetime | None
     has_delay_obligation: bool
+    # Review SLA deadline for UNDER_REVIEW (the row's `next_deadline_at`).
+    review_due_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,11 +273,32 @@ _TRANSITION_HANDLERS: Final[dict[PaymentState, _StateHandler]] = {
 }
 
 
+def _expire_unreviewed(params: PaymentTransitionInput) -> PaymentTransitionResult:
+    """Review SLA elapsed without an analyst decision: fail closed.
+
+    Funds held for review are never released without a human decision, so an
+    unreviewed payment expires (the payer can retry) instead of being approved.
+    """
+    if params.review_due_at is None or params.now < params.review_due_at:
+        msg = "Review SLA deadline not reached yet"
+        raise InvalidStateTransitionError(msg)
+    return PaymentTransitionResult(
+        PaymentState.UNDER_REVIEW,
+        PaymentState.EXPIRED,
+        None,
+        None,
+        None,
+        "notice.payment_expired",
+    )
+
+
 def apply_payment_transition(params: PaymentTransitionInput) -> PaymentTransitionResult:
     """Validate and apply an S8.1 payment transition; raises 409 InvalidStateTransitionError."""
     if params.current_state in TERMINAL_PAYMENT_STATES:
         msg = f"Cannot apply {params.event} from terminal state {params.current_state}"
         raise InvalidStateTransitionError(msg)
+    if params.current_state is PaymentState.UNDER_REVIEW and params.event is PaymentEvent.DEADLINE_EXPIRE:
+        return _expire_unreviewed(params)
     handler = _TRANSITION_HANDLERS.get(params.current_state)
     if handler is None:
         msg = f"Event {params.event} is not valid in state {params.current_state}"

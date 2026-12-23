@@ -10,11 +10,11 @@ from fastapi import APIRouter, Depends, Request, Response
 from prahari.api.idempotency import run_idempotent
 from prahari.api.schemas.payments import CreateModelRequest, ModelOut
 from prahari.api.security import require
-from prahari.api.v1.deps_b6 import get_model_registry_service
+from prahari.api.v1.deps_b6 import actor_from_principal, get_model_registry_service
 from prahari.application.authz import authorize
 from prahari.application.payments.admin_service import ModelRegistrationInput
 from prahari.domain.authz import AuthzContext, AuthzResource, Permission, Principal
-from prahari.ports.payments import ModelRecord
+from prahari.ports.payments import ActorContext, ModelRecord
 from prahari.settings import Settings
 
 router = APIRouter(prefix="/v1/admin/models", tags=["admin-models"])
@@ -34,6 +34,16 @@ def _to_model_out(m: ModelRecord) -> ModelOut:
         status=m.status,
         created_at=m.created_at,
         promoted_at=m.promoted_at,
+    )
+
+
+def _actor(request: Request, principal: Principal) -> ActorContext:
+    actor_type, actor_id = actor_from_principal(principal)
+    return ActorContext(
+        tenant_id=principal.tenant_id,
+        actor_type=actor_type,
+        actor_id=actor_id,
+        request_id=getattr(request.state, "request_id", None),
     )
 
 
@@ -77,7 +87,8 @@ async def register_model(
                 feature_schema_version=payload.feature_schema_version,
                 metrics=payload.metrics,
                 status=payload.status,
-            )
+            ),
+            actor=_actor(request, principal),
         )
         return _to_model_out(rec).model_dump(mode="json")
 
@@ -110,7 +121,7 @@ async def promote_model(
     svc = get_model_registry_service(request)
 
     async def _exec() -> dict[str, Any]:
-        rec = await svc.promote_model(model_id=model_id)
+        rec = await svc.promote_model(model_id=model_id, actor=_actor(request, principal))
         return _to_model_out(rec).model_dump(mode="json")
 
     return await run_idempotent(

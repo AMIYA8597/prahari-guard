@@ -69,20 +69,25 @@ def compute_psi(reference: np.ndarray, current: np.ndarray, *, bins: int = 10) -
     if len(ref) == 0 or len(cur) == 0:
         return 0.0
 
-    quantiles = np.linspace(0.0, 1.0, bins + 1)
-    edges = np.quantile(ref, quantiles)
-    edges = np.unique(edges)
-    if len(edges) < 2:
-        # Degenerate constant feature in reference: check if current differs
-        ref_val = float(ref[0])
-        frac_diff = float(np.mean(np.abs(cur - ref_val) > 1e-9))
-        return 0.0 if frac_diff == 0.0 else float(min(1.0, frac_diff * 2.0))
-
-    edges[0] = -np.inf
-    edges[-1] = np.inf
-
-    ref_counts, _ = np.histogram(ref, bins=edges)
-    cur_counts, _ = np.histogram(cur, bins=edges)
+    categories = np.union1d(ref, cur)
+    if len(categories) <= bins:
+        # Discrete / low-cardinality feature (flags, counts, step-shaped calibrated scores): bin by
+        # value. Quantile edges collapse a rare 0/1 flag into one bin and report PSI = 0 no matter
+        # how much its prevalence moves.
+        ref_counts = np.array([np.sum(ref == c) for c in categories], dtype=float)
+        cur_counts = np.array([np.sum(cur == c) for c in categories], dtype=float)
+    else:
+        quantiles = np.linspace(0.0, 1.0, bins + 1)
+        edges = np.unique(np.quantile(ref, quantiles))
+        if len(edges) < 2:
+            # Degenerate constant feature in reference: check if current differs
+            ref_val = float(ref[0])
+            frac_diff = float(np.mean(np.abs(cur - ref_val) > 1e-9))
+            return 0.0 if frac_diff == 0.0 else float(min(1.0, frac_diff * 2.0))
+        edges[0] = -np.inf
+        edges[-1] = np.inf
+        ref_counts, _ = np.histogram(ref, bins=edges)
+        cur_counts, _ = np.histogram(cur, bins=edges)
 
     eps = 1e-6
     ref_pct = np.clip(ref_counts / max(len(ref), 1), eps, None)

@@ -25,6 +25,7 @@ import {
   type CaseListOut,
   type MuleProfileOut,
 } from "@/types/api/contracts";
+import { apiPath } from "@/lib/api/path";
 
 export default function AccountDetailPage() {
   const params = useParams<{ accountId: string }>();
@@ -39,7 +40,7 @@ export default function AccountDetailPage() {
     queryKey: queryKeys.muleProfile(accountId),
     enabled: canCases,
     queryFn: () =>
-      apiClient.get<MuleProfileOut>(`/v1/accounts/${accountId}/mule-profile`, {
+      apiClient.get<MuleProfileOut>(apiPath`/v1/accounts/${accountId}/mule-profile`, {
         schema: MuleProfileOutSchema,
       }),
   });
@@ -48,7 +49,7 @@ export default function AccountDetailPage() {
     queryKey: queryKeys.graphNeighbourhood(accountId, 1, null),
     enabled: canGraph,
     queryFn: () =>
-      apiClient.get<AccountNeighbourhoodOut>(`/v1/graph/accounts/${accountId}/neighbourhood`, {
+      apiClient.get<AccountNeighbourhoodOut>(apiPath`/v1/graph/accounts/${accountId}/neighbourhood`, {
         query: { hops: 1 },
         schema: AccountNeighbourhoodOutSchema,
       }),

@@ -10,11 +10,12 @@ from typing import Any, Literal
 
 import numpy as np
 from sklearn.metrics import brier_score_loss
+from sklearn.model_selection import StratifiedKFold
 
 from ai.calibration.evaluation import expected_calibration_error
 from ai.calibration.isotonic import apply_isotonic, fit_isotonic_calibrator
 from ai.calibration.sigmoid import apply_sigmoid, fit_sigmoid_calibrator
-from ai.reproducibility import sha256_file
+from ai.reproducibility import portable_artifact_ref, sha256_bytes, sha256_file
 from ai.schemas.model_schema import CalibrationMetadata
 
 
@@ -82,10 +83,11 @@ class ProbabilityCalibrator:
         if expected_sha256 is None:
             msg = f"SHA-256 checksum is required when loading calibrator artifact {p}"
             raise ValueError(msg)
-        if sha256_file(p) != expected_sha256:
+        data = p.read_bytes()  # hash and parse the same bytes (no swap between check and load)
+        if sha256_bytes(data) != expected_sha256:
             msg = f"Calibrator checksum mismatch for {p}"
             raise ValueError(msg)
-        raw = json.loads(p.read_text(encoding="utf-8"))
+        raw = json.loads(data.decode("utf-8"))
         if not isinstance(raw, dict) or raw.get("format") != "prahari-calibrator-v1":
             msg = f"Unsupported calibrator format in {p}"
             raise TypeError(msg)
@@ -105,6 +107,29 @@ class ProbabilityCalibrator:
         )
 
 
+_MIN_CAL_ROWS = 20
+_MAX_CAL_FOLDS = 5
+
+
+def _score(y: np.ndarray, p: np.ndarray) -> dict[str, float]:
+    return {"brier": float(brier_score_loss(y, p)), "ece": expected_calibration_error(y, p)}
+
+
+def _out_of_fold(rs: np.ndarray, yt: np.ndarray, *, seed: int) -> dict[str, np.ndarray]:
+    """Isotonic and sigmoid predictions for every calibration row from a model that never saw it."""
+    n_splits = int(min(_MAX_CAL_FOLDS, np.sum(yt == 1), np.sum(yt == 0)))
+    folds = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    oof = {"isotonic": np.zeros(len(yt)), "sigmoid": np.zeros(len(yt))}
+    for fit_idx, held_idx in folds.split(rs, yt):
+        oof["isotonic"][held_idx] = apply_isotonic(
+            fit_isotonic_calibrator(rs[fit_idx], yt[fit_idx]), rs[held_idx]
+        )
+        oof["sigmoid"][held_idx] = apply_sigmoid(
+            fit_sigmoid_calibrator(rs[fit_idx], yt[fit_idx]), rs[held_idx]
+        )
+    return oof
+
+
 def fit_and_compare_calibrators(
     *,
     raw_cal: np.ndarray,
@@ -113,74 +138,89 @@ def fit_and_compare_calibrators(
     dataset_version: str,
     calibrator_version: str,
     save_path: str | Path | None = None,
+    raw_holdout: np.ndarray | None = None,
+    y_holdout: np.ndarray | None = None,
+    holdout_name: str = "holdout",
+    seed: int = 42,
 ) -> tuple[ProbabilityCalibrator, CalibrationMetadata, dict[str, dict[str, float]]]:
-    """Fit both isotonic and sigmoid on the dedicated calibration slice and select lowest Brier score."""
+    """Choose isotonic vs sigmoid without scoring any row the candidate was fitted on.
+
+    The method is selected on *out-of-fold* Brier score over the calibration split (stratified
+    K-fold), then refitted on the whole split. The reported Brier/ECE come from
+    ``raw_holdout``/``y_holdout`` when given (a split the calibrator never saw), otherwise from
+    the out-of-fold predictions. In-sample isotonic scores are not used: isotonic regression
+    memorises its fitting rows, so its in-sample ECE is ~0 by construction.
+    """
     yt = np.asarray(y_cal, dtype=int)
     rs = np.clip(np.asarray(raw_cal, dtype=float), 0.0, 1.0)
+    has_holdout = raw_holdout is not None and y_holdout is not None
+    yh = np.asarray(y_holdout, dtype=int) if has_holdout else np.zeros(0, dtype=int)
+    rh = np.clip(np.asarray(raw_holdout, dtype=float), 0.0, 1.0) if has_holdout else np.zeros(0)
 
-    comparison: dict[str, dict[str, float]] = {
-        "uncalibrated": {
-            "brier": float(brier_score_loss(yt, rs)),
-            "ece": expected_calibration_error(yt, rs),
-        }
-    }
+    comparison: dict[str, dict[str, float]] = {"uncalibrated_cal": _score(yt, rs)}
+    if has_holdout and len(yh) > 0:
+        comparison[f"uncalibrated_{holdout_name}"] = _score(yh, rh)
 
-    if len(np.unique(yt)) < 2 or len(yt) < 20:
+    too_small = (
+        len(yt) < _MIN_CAL_ROWS or int(np.sum(yt == 1)) < 2 or int(np.sum(yt == 0)) < 2
+    )  # need 2 per class for K-fold
+    if too_small:
         cal = ProbabilityCalibrator(
             method="none",
             calibrator_version=calibrator_version,
             model_version=model_version,
             fitted_model=None,
         )
+        report = comparison.get(f"uncalibrated_{holdout_name}", comparison["uncalibrated_cal"])
         meta = CalibrationMetadata(
             calibrator_version=calibrator_version,
             method="none",
             calibration_dataset=dataset_version,
             calibration_timestamp=datetime.now(UTC),
-            brier_score=comparison["uncalibrated"]["brier"],
-            ece=comparison["uncalibrated"]["ece"],
+            brier_score=report["brier"],
+            ece=report["ece"],
+            evaluation_split=f"holdout:{holdout_name}"
+            if has_holdout
+            else "calibration_in_sample_uncalibrated",
         )
         return cal, meta, comparison
 
-    iso = fit_isotonic_calibrator(rs, yt)
-    iso_p = apply_isotonic(iso, rs)
-    comparison["isotonic"] = {
-        "brier": float(brier_score_loss(yt, iso_p)),
-        "ece": expected_calibration_error(yt, iso_p),
-    }
-
-    sig = fit_sigmoid_calibrator(rs, yt)
-    sig_p = apply_sigmoid(sig, rs)
-    comparison["sigmoid"] = {
-        "brier": float(brier_score_loss(yt, sig_p)),
-        "ece": expected_calibration_error(yt, sig_p),
-    }
-
+    oof = _out_of_fold(rs, yt, seed=seed)
+    comparison["isotonic_oof"] = _score(yt, oof["isotonic"])
+    comparison["sigmoid_oof"] = _score(yt, oof["sigmoid"])
     best_method: Literal["isotonic", "sigmoid"] = (
-        "isotonic" if comparison["isotonic"]["brier"] <= comparison["sigmoid"]["brier"] else "sigmoid"
+        "isotonic" if comparison["isotonic_oof"]["brier"] <= comparison["sigmoid_oof"]["brier"] else "sigmoid"
     )
-    fitted = iso if best_method == "isotonic" else sig
-    best_p = iso_p if best_method == "isotonic" else sig_p
-
+    fitted = fit_isotonic_calibrator(rs, yt) if best_method == "isotonic" else fit_sigmoid_calibrator(rs, yt)
     cal = ProbabilityCalibrator(
         method=best_method,
         calibrator_version=calibrator_version,
         model_version=model_version,
         fitted_model=fitted,
     )
+
+    if has_holdout and len(yh) > 0:
+        comparison[f"{best_method}_{holdout_name}"] = _score(yh, cal.predict_proba(rh))
+        reported = comparison[f"{best_method}_{holdout_name}"]
+        evaluation_split = f"holdout:{holdout_name}"
+    else:
+        reported = comparison[f"{best_method}_oof"]
+        evaluation_split = "calibration_out_of_fold"
+
     saved_path: str | None = None
     saved_sha: str | None = None
     if save_path is not None:
         p, saved_sha = cal.save(save_path)
-        saved_path = str(p)
+        saved_path = portable_artifact_ref(p)
 
     meta = CalibrationMetadata(
         calibrator_version=calibrator_version,
         method=best_method,
         calibration_dataset=dataset_version,
         calibration_timestamp=datetime.now(UTC),
-        brier_score=float(brier_score_loss(yt, best_p)),
-        ece=expected_calibration_error(yt, best_p),
+        brier_score=reported["brier"],
+        ece=reported["ece"],
+        evaluation_split=evaluation_split,
         calibrator_artifact_path=saved_path,
         calibrator_sha256=saved_sha,
     )

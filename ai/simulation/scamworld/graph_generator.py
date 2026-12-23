@@ -9,6 +9,9 @@ import numpy as np
 
 from ai.simulation.scamworld.normal_behaviour import SyntheticAccount
 
+HOUSEHOLD_PAIR_FRACTION = 0.10
+"""Legit account pairs (as a share of legit accounts) that form a household/business cluster."""
+
 
 def generate_entity_relationships(
     rng: np.random.Generator,
@@ -115,12 +118,17 @@ def generate_entity_relationships(
                     }
                 )
 
-    # Legitimate family / small-business shared device edges (hard negative graph structure!)
-    for i in range(0, min(len(legits) - 1, 24), 2):
-        l1, l2 = legits[i], legits[i + 1]
-        if rng.random() < 0.35:
-            shared_fam_dev = f"DEV_FAMILY_{i // 2:04d}"
-            t0 = start_ts
+    # Legitimate households / small businesses share devices, mobiles and get linked too, at the
+    # same per-pair rates as mule rings, and there are far more of them: a shared entity or a
+    # RELATED_TO edge is therefore weak evidence on its own (as in real bank data).
+    n_house = min(len(legits) // 2, max(4, int(len(legits) * HOUSEHOLD_PAIR_FRACTION)))
+    order = rng.permutation(len(legits))
+    for h in range(n_house):
+        l1, l2 = legits[int(order[2 * h])], legits[int(order[2 * h + 1])]
+        t0 = start_ts + timedelta(days=int(rng.integers(-60, 5)))
+        linked = False
+        if rng.random() < 0.65:
+            linked = True
             for acct in (l1, l2):
                 rels.append(
                     {
@@ -128,12 +136,42 @@ def generate_entity_relationships(
                         "src_id": acct.account_ref,
                         "rel_type": "USED_DEVICE",
                         "dst_type": "DEVICE",
-                        "dst_id": shared_fam_dev,
+                        "dst_id": f"DEV_FAMILY_{h:04d}",
                         "first_seen_ts": t0,
                         "last_seen_ts": start_ts + timedelta(days=30),
                         "confidence": 0.95,
                         "provenance": "household_shared_device",
                     }
                 )
+        if rng.random() < 0.45:
+            linked = True
+            for acct in (l1, l2):
+                rels.append(
+                    {
+                        "src_type": "ACCOUNT",
+                        "src_id": acct.account_ref,
+                        "rel_type": "SHARED_MOBILE_IDENTIFIER",
+                        "dst_type": "MOBILE_IDENTIFIER",
+                        "dst_id": f"MOB_FAMILY_{h:04d}",
+                        "first_seen_ts": t0,
+                        "last_seen_ts": start_ts + timedelta(days=30),
+                        "confidence": 0.9,
+                        "provenance": "household_shared_mobile",
+                    }
+                )
+        if linked:
+            rels.append(
+                {
+                    "src_type": "ACCOUNT",
+                    "src_id": l1.account_ref,
+                    "rel_type": "RELATED_TO_ACCOUNT",
+                    "dst_type": "ACCOUNT",
+                    "dst_id": l2.account_ref,
+                    "first_seen_ts": t0,
+                    "last_seen_ts": start_ts + timedelta(days=30),
+                    "confidence": 0.85,
+                    "provenance": "household_cooccurrence",
+                }
+            )
 
     return rels

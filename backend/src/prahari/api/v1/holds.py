@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from prahari.adapters.db.repositories.holds_repo import PostgresHoldsRepository
 from prahari.api.idempotency import run_idempotent
+from prahari.api.schemas.bounded import CustomerRef
 from prahari.api.schemas.holds import (
     ApproveHoldRequest,
     CustomerNoticesOut,
@@ -390,7 +391,7 @@ async def get_hold_timeline(
 @router.get("/customers/{customer_ref}/notices", response_model=CustomerNoticesOut)
 async def list_customer_notices(
     request: Request,
-    customer_ref: str,
+    customer_ref: CustomerRef,
     principal: Annotated[Principal, Depends(require(Permission.PAYMENTS_CUSTOMER))],
 ) -> CustomerNoticesOut:
     notices = await _svc(request).list_customer_notices(

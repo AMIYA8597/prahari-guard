@@ -239,7 +239,44 @@ def _compile_condition(node: Any, thresholds: dict[str, int | float]) -> Conditi
         msg = f"'{op}' operator requires a list value"
         raise PolicyInvalidError(msg)
 
+    _check_value_type(fact, op, resolved)
     return LeafCond(fact=fact, op=op, value=resolved)
+
+
+_NUMERIC_OPS: Final[frozenset[str]] = frozenset({"gt", "gte", "lt", "lte", "between"})
+
+
+def _value_fits(base: str, value: Any) -> bool:
+    if base == "bool":
+        return isinstance(value, bool)
+    if base == "str":
+        return isinstance(value, str)
+    if base == "int":
+        return isinstance(value, int) and not isinstance(value, bool)
+    # float facts accept int or float literals
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _check_value_type(fact: str, op: str, value: Any) -> None:
+    """Reject rules whose value cannot be compared with the fact.
+
+    Without this a rule such as ``txn.rail gt 5`` compiles, passes approval (simulation may
+    have nothing to replay), then raises TypeError on every scoring call once active.
+    """
+    if op in {"is_null", "is_not_null"}:
+        return
+    types = FACT_TYPES[fact].split("|")
+    base = types[0]
+    if op in _NUMERIC_OPS and base not in {"int", "float"}:
+        msg = f"Operator {op!r} needs a numeric fact; {fact} is {FACT_TYPES[fact]}"
+        raise PolicyInvalidError(msg)
+    values = list(value) if op in {"in", "not_in", "between"} else [value]
+    for v in values:
+        if v is None and "null" in types and op in {"eq", "ne"}:
+            continue
+        if not _value_fits(base, v):
+            msg = f"Value {v!r} does not match {fact} ({FACT_TYPES[fact]}) for operator {op!r}"
+            raise PolicyInvalidError(msg)
 
 
 def _compile_effect(raw_then: Any, thresholds: dict[str, int | float]) -> RuleEffect:

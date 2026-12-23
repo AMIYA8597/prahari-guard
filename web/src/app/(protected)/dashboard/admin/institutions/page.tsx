@@ -1,22 +1,31 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { Building2 } from "lucide-react";
+import { z } from "zod";
+import { EmptyState, ErrorState } from "@/components/shared/EmptyState";
+import { LoadingSkeleton } from "@/components/shared/LoadingSkeleton";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/lib/auth/auth-context";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions/rbac";
+import { queryKeys } from "@/lib/query/query-keys";
+import { TenantSummaryOutSchema, type TenantSummaryOut } from "@/types/api/contracts";
 
-const SYNTHETIC_DIRECTORY = [
-  { code: "PRBA", name: "Pragati Rashtriya Bank (Synthetic)", kind: "BANK", id: "01930000-0000-7000-8000-000000000011" },
-  { code: "PRBB", name: "Prabhat Bharatiya Bank (Synthetic)", kind: "BANK", id: "01930000-0000-7000-8000-000000000012" },
-  { code: "PRBC", name: "Pravah Cooperative Bank (Synthetic)", kind: "BANK", id: "01930000-0000-7000-8000-000000000013" },
-  { code: "PRHUB", name: "Prahari Consortium Hub", kind: "CONSORTIUM_HUB", id: "01930000-0000-7000-8000-000000000002" },
-  { code: "PLATFORM", name: "Prahari Platform Operator", kind: "PLATFORM", id: "01930000-0000-7000-8000-000000000001" },
-];
+const TenantSummaryListSchema = z.array(TenantSummaryOutSchema);
 
 export default function AdminInstitutionsPage() {
-  const { me } = useAuth();
+  const { me, apiClient } = useAuth();
   const canView = hasPermission(me?.permissions, [PERMISSIONS.ADMIN_TENANTS, PERMISSIONS.ADMIN_USERS]);
+  // The registry endpoint requires admin:users (all tenants for a platform admin, own tenant otherwise).
+  const canListTenants = hasPermission(me?.permissions, PERMISSIONS.ADMIN_USERS);
+
+  const tenantsQ = useQuery({
+    queryKey: queryKeys.adminTenants(),
+    enabled: canListTenants,
+    queryFn: () =>
+      apiClient.get<TenantSummaryOut[]>("/v1/admin/tenants", { schema: TenantSummaryListSchema }),
+  });
 
   if (!canView) {
     return (
@@ -31,7 +40,7 @@ export default function AdminInstitutionsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Institution Configuration"
-        description="Active institution context and seeded synthetic banking tenants (supabase/seed.sql)."
+        description="Active institution context and the tenant registry visible to your role."
       />
 
       <Card>
@@ -62,32 +71,49 @@ export default function AdminInstitutionsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Synthetic Seeded Institution Reference</CardTitle>
+          <CardTitle>Institution Registry</CardTitle>
           <CardDescription>
-            Standard synthetic institutions defined in <code className="font-mono">supabase/seed.sql</code> (fictional bank codes only).
+            Tenants visible to you from <code className="font-mono">GET /v1/admin/tenants</code> (all tenants for a
+            platform administrator, your own institution otherwise).
           </CardDescription>
         </CardHeader>
         <CardContent className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-[var(--border-default)] text-[var(--ink-muted)]">
-                <th className="py-2">Code</th>
-                <th className="py-2">Synthetic Institution Name</th>
-                <th className="py-2">Kind</th>
-                <th className="py-2">Deterministic Seed UUID</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)]">
-              {SYNTHETIC_DIRECTORY.map((t) => (
-                <tr key={t.code}>
-                  <td className="py-2 font-mono font-semibold">{t.code}</td>
-                  <td className="py-2">{t.name}</td>
-                  <td className="py-2 font-mono">{t.kind}</td>
-                  <td className="py-2 font-mono text-[var(--ink-muted)]">{t.id}</td>
+          {!canListTenants ? (
+            <p className="text-xs text-[var(--ink-muted)]">
+              Listing institutions requires the <code className="font-mono">admin:users</code> permission.
+            </p>
+          ) : tenantsQ.isLoading ? (
+            <LoadingSkeleton rows={3} />
+          ) : tenantsQ.error ? (
+            <ErrorState error={tenantsQ.error} onRetry={() => void tenantsQ.refetch()} />
+          ) : (tenantsQ.data ?? []).length === 0 ? (
+            <EmptyState title="No institutions" description="The registry returned no tenants for your scope." />
+          ) : (
+            <table className="w-full text-left text-xs" aria-label="Institution registry">
+              <thead>
+                <tr className="border-b border-[var(--border-default)] text-[var(--ink-muted)]">
+                  <th className="py-2">Code</th>
+                  <th className="py-2">Name</th>
+                  <th className="py-2">Kind</th>
+                  <th className="py-2">Bank Code</th>
+                  <th className="py-2">Mode</th>
+                  <th className="py-2">Tenant UUID</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {(tenantsQ.data ?? []).map((t) => (
+                  <tr key={t.id}>
+                    <td className="py-2 font-mono font-semibold">{t.code}</td>
+                    <td className="py-2">{t.name}</td>
+                    <td className="py-2 font-mono">{t.kind}</td>
+                    <td className="py-2 font-mono">{t.bank_code ?? "—"}</td>
+                    <td className="py-2">{t.demo_mode ? "Demo" : "Live"}</td>
+                    <td className="py-2 font-mono text-[var(--ink-muted)]">{t.id}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </CardContent>
       </Card>
     </div>

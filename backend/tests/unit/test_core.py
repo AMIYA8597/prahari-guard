@@ -101,7 +101,7 @@ def test_t_core_04_blind_index_and_normalisation() -> None:
     assert len(net_ids) == 1
     assert net_ids != digests  # separate keys
 
-    assert crypto.normalise(IdentifierType.VPA, " Rahul.K@PRBB ") == "rahul.k@prbb"
+    assert crypto.normalise(IdentifierType.VPA, " Test.Payer@PRBB ") == "test.payer@prbb"
     assert crypto.normalise(IdentifierType.ACCOUNT, "prba0000001: 0012 3456") == "PRBA0000001:00123456"
     assert crypto.normalise(IdentifierType.DEVICE, " DEV-ABC ") == "dev-abc"
 

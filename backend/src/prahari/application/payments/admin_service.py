@@ -12,6 +12,7 @@ from prahari.core.clock import Clock
 from prahari.core.crypto import AesGcmKeyring, BlindIndexer, KeyProvider
 from prahari.core.errors import ConflictError, ForbiddenError, InvalidStateTransitionError, NotFoundError
 from prahari.core.ids import new_id
+from prahari.core.timeutil import IST, ensure_utc
 from prahari.domain.enums import (
     IdentifierType,
     ModelFormat,
@@ -20,8 +21,10 @@ from prahari.domain.enums import (
     PolicyStatus,
 )
 from prahari.domain.policy import canonical_policy_hash, compile_policy, evaluate_policy
+from prahari.ports.notices import NoticeRendererPort
 from prahari.ports.payments import (
     ActorContext,
+    CustomerNotice,
     KillSwitchCmd,
     ModelRecord,
     PaymentsRepository,
@@ -33,6 +36,9 @@ from prahari.ports.payments import (
 from prahari.settings import Settings
 
 _COOLING_PERIOD = timedelta(hours=24)
+
+
+_REGISTRABLE_MODEL_STATUSES = frozenset({ModelStatus.REGISTERED, ModelStatus.SHADOW})
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,11 +66,53 @@ class CustomerControlsService:
         settings: Settings,
         clock: Clock,
         key_provider: KeyProvider | None = None,
+        notice_renderer: NoticeRendererPort | None = None,
     ) -> None:
         self.repo = repo
         self.settings = settings
         self.clock = clock
         self._key_provider = key_provider
+        self._notice_renderer = notice_renderer
+
+    def _keyring(self) -> AesGcmKeyring:
+        if self._key_provider is not None:
+            return self._key_provider.get_pii_keyring()
+        return AesGcmKeyring(self.settings.pii_keys, self.settings.PII_ACTIVE_KID)
+
+    async def _control_notice(
+        self,
+        *,
+        tenant_id: UUID,
+        customer_id: UUID,
+        template_id: str,
+        status_label: str,
+        effective_at: datetime,
+    ) -> CustomerNotice | None:
+        """Render and encrypt the customer notice for a self-service control change.
+
+        Customers are told whenever their own payment controls change (a silent change is an
+        account-takeover signal). Delivery happens later in the `notice.deliver` job (R19).
+        """
+        if self._notice_renderer is None:
+            return None
+        language = await self.repo.get_customer_language(tenant_id=tenant_id, customer_id=customer_id)
+        rendered = self._notice_renderer.render(
+            template_id=template_id,
+            language=language,
+            channel="IN_APP",
+            context={
+                "status_label": status_label,
+                "effective_at_ist": ensure_utc(effective_at).astimezone(IST).strftime("%d %b %Y, %I:%M %p"),
+            },
+        )
+        return CustomerNotice(
+            template_id=rendered.template_id,
+            template_version=rendered.template_version,
+            template_sha256=rendered.template_sha256,
+            language=rendered.language,
+            body_enc=self._keyring().encrypt(rendered.body, aad=str(tenant_id).encode("utf-8")),
+            due_at=self.clock.now(),
+        )
 
     async def set_kill_switch(
         self,
@@ -80,12 +128,22 @@ class CustomerControlsService:
             msg = f"Customer {customer_ref!r} not found"
             raise NotFoundError(msg)
         now = self.clock.now()
+        notice = await self._control_notice(
+            tenant_id=actor.tenant_id,
+            customer_id=cust_id,
+            template_id="KILL_SWITCH_CHANGED",
+            status_label="ON (digital payments blocked)"
+            if kill_switch_on
+            else "OFF (digital payments allowed)",
+            effective_at=now,
+        )
         await self.repo.set_kill_switch(
             KillSwitchCmd(
                 actor=actor,
                 customer_id=cust_id,
                 kill_switch_on=kill_switch_on,
                 changed_at=now,
+                notice=notice,
             )
         )
         return {"customer_ref": customer_ref, "kill_switch_on": kill_switch_on, "changed_at": now}
@@ -106,11 +164,7 @@ class CustomerControlsService:
             raise NotFoundError(msg)
         now = self.clock.now()
         eff = now + _COOLING_PERIOD
-        keyring = (
-            self._key_provider.get_pii_keyring()
-            if self._key_provider is not None
-            else AesGcmKeyring(self.settings.pii_keys, self.settings.PII_ACTIVE_KID)
-        )
+        keyring = self._keyring()
         blind = BlindIndexer(
             self._key_provider.get_blind_index_key()
             if self._key_provider is not None
@@ -127,6 +181,13 @@ class CustomerControlsService:
                 contact_mobile_bidx=blind.digest(IdentifierType.MOBILE, mobile),
                 set_at=now,
                 effective_from=eff,
+                notice=await self._control_notice(
+                    tenant_id=actor.tenant_id,
+                    customer_id=cust_id,
+                    template_id="TRUSTED_CONTACT_CHANGED",
+                    status_label="Set (active after the 24-hour cooling period)",
+                    effective_at=eff,
+                ),
             )
         )
         return tc_id, now, eff
@@ -143,11 +204,19 @@ class CustomerControlsService:
         if cust_id is None:
             msg = f"Customer {customer_ref!r} not found"
             raise NotFoundError(msg)
+        now = self.clock.now()
         return await self.repo.revoke_trusted_contact(
             RevokeTrustedContactCmd(
                 actor=actor,
                 customer_id=cust_id,
-                revoked_at=self.clock.now(),
+                revoked_at=now,
+                notice=await self._control_notice(
+                    tenant_id=actor.tenant_id,
+                    customer_id=cust_id,
+                    template_id="TRUSTED_CONTACT_CHANGED",
+                    status_label="Removed",
+                    effective_at=now,
+                ),
             )
         )
 
@@ -204,6 +273,7 @@ class PolicyAdminService:
         tenant_id: UUID,
         content: dict[str, Any],
         actor_user_id: UUID,
+        actor: ActorContext,
         expected_version: str | None = None,
     ) -> PolicyRecord:
         compiled = compile_policy(content)
@@ -227,9 +297,9 @@ class PolicyAdminService:
             created_at=self.clock.now(),
             activated_at=None,
         )
-        return await self.repo.upsert_policy(record)
+        return await self.repo.upsert_policy(record, actor=actor, at=record.created_at)
 
-    async def simulate_policy(self, *, tenant_id: UUID, version: str) -> PolicyRecord:
+    async def simulate_policy(self, *, tenant_id: UUID, version: str, actor: ActorContext) -> PolicyRecord:
         pol = await self.repo.get_policy(tenant_id=tenant_id, version=version)
         if pol is None:
             msg = f"Policy {version!r} not found"
@@ -238,46 +308,34 @@ class PolicyAdminService:
         recent = await self.repo.list_recent_decision_snapshots(tenant_id=tenant_id, limit=200)
         deltas: dict[str, int] = {}
         changed = 0
+        evaluated = 0
+        skipped = 0
         for dec in recent:
-            snap = dec.feature_snapshot
-            facts: dict[str, Any] = {
-                "txn.amount_paise": dec.amount_paise,
-                "txn.rail": dec.rail.value,
-                "txn.is_app_transfer": dec.rail.value in {"UPI", "IMPS", "NEFT", "RTGS", "INTRA"},
-                "txn.hour_ist": 12,
-                "txn.channel": "MOBILE_APP",
-                "customer.age_years": None,
-                "customer.kill_switch_on": False,
-                "customer.has_effective_trusted_contact": False,
-                "payer.score": dec.payer_score,
-                "payer.first_time_payee": bool(snap.get("first_time_payee", False)),
-                "payer.out_count_1h": int(snap.get("out_count_1h") or 0),
-                "payer.out_sum_24h_paise": int(snap.get("out_sum_24h_paise") or 0),
-                "payer.new_payees_7d": int(snap.get("new_payees_7d") or 0),
-                "payer.amount_z": None,
-                "payer.liquidity_event_72h": bool(snap.get("liquidity_event_72h", False)),
-                "payer.on_active_call": False,
-                "payer.screen_share_active": False,
-                "payer.remote_access_app": False,
-                "payer.new_device": False,
-                "payee.score": dec.payee_score or 0.0,
-                "payee.consortium_level": snap.get("payee_consortium_level"),
-                "payee.mobile_risk_level": snap.get("payee_mobile_risk_level"),
-                "payee.revoked_mobile": bool(snap.get("payee_revoked_mobile", False)),
-                "payee.account_age_days": snap.get("payee_account_age_days"),
-                "payee.whitelisted_effective": bool(snap.get("payee_whitelisted_effective", False)),
-                "payee.account_type_class": snap.get("payee_account_type_class") or "UNKNOWN",
-                "payee.verified_merchant": bool(snap.get("payee_verified_merchant", False)),
-                "system.degraded": dec.degraded,
-            }
-            facts["customer.is_pwd"] = False
-            sim_res = evaluate_policy(compiled, facts)
+            stored = dec.feature_snapshot.get("policy_facts")
+            if not isinstance(stored, dict):
+                # Decisions recorded before policy facts were persisted cannot be replayed
+                # faithfully; they are counted, not guessed.
+                skipped += 1
+                continue
+            reasons_raw = dec.feature_snapshot.get("model_top_reasons") or []
+            sim_res = evaluate_policy(
+                compiled,
+                dict(stored),
+                model_top_reasons=tuple(str(r) for r in reasons_raw),
+            )
+            evaluated += 1
             if sim_res.action != dec.action:
                 changed += 1
                 key = f"{dec.action.value}->{sim_res.action.value}"
                 deltas[key] = deltas.get(key, 0) + 1
 
-        sim_report = {"evaluated_count": len(recent), "changed_count": changed, "action_deltas": deltas}
+        sim_report = {
+            "sampled_count": len(recent),
+            "evaluated_count": evaluated,
+            "skipped_without_facts": skipped,
+            "changed_count": changed,
+            "action_deltas": deltas,
+        }
         updated = PolicyRecord(
             tenant_id=pol.tenant_id,
             version=pol.version,
@@ -290,15 +348,23 @@ class PolicyAdminService:
             created_at=pol.created_at,
             activated_at=pol.activated_at,
         )
-        return await self.repo.update_policy(updated)
+        return await self.repo.update_policy(
+            updated, actor=actor, at=self.clock.now(), action="policy.simulated", expected=pol
+        )
 
-    async def approve_policy(self, *, tenant_id: UUID, version: str, approver_id: UUID) -> PolicyRecord:
+    async def approve_policy(
+        self, *, tenant_id: UUID, version: str, approver_id: UUID, actor: ActorContext
+    ) -> PolicyRecord:
         pol = await self.repo.get_policy(tenant_id=tenant_id, version=version)
         if pol is None:
             msg = f"Policy {version!r} not found"
             raise NotFoundError(msg)
-        if pol.status is not PolicyStatus.PENDING_APPROVAL:
+        # A simulated policy may be approved directly or after a shadow evaluation period.
+        if pol.status not in (PolicyStatus.PENDING_APPROVAL, PolicyStatus.SHADOW):
             msg = "Policy must pass simulation (PENDING_APPROVAL) before approval"
+            raise InvalidStateTransitionError(msg)
+        if pol.approved_by is not None:
+            msg = "Policy is already approved"
             raise InvalidStateTransitionError(msg)
         if approver_id == pol.created_by:
             msg = "Maker-checker violation: policy approver cannot be its creator"
@@ -315,9 +381,13 @@ class PolicyAdminService:
             created_at=pol.created_at,
             activated_at=pol.activated_at,
         )
-        return await self.repo.update_policy(updated)
+        return await self.repo.update_policy(
+            updated, actor=actor, at=self.clock.now(), action="policy.approved", expected=pol
+        )
 
-    async def activate_policy(self, *, tenant_id: UUID, version: str, activator_id: UUID) -> PolicyRecord:
+    async def activate_policy(
+        self, *, tenant_id: UUID, version: str, activator_id: UUID, actor: ActorContext
+    ) -> PolicyRecord:
         pol = await self.repo.get_policy(tenant_id=tenant_id, version=version)
         if pol is None:
             msg = f"Policy {version!r} not found"
@@ -328,12 +398,15 @@ class PolicyAdminService:
         if pol.approved_by == pol.created_by:
             msg = "Maker-checker violation: policy approver cannot be its creator"
             raise ForbiddenError(msg)
+        if activator_id == pol.created_by:
+            msg = "Maker-checker violation: policy creator cannot activate it"
+            raise ForbiddenError(msg)
         if pol.status is PolicyStatus.DRAFT:
             msg = "Policy must pass simulation and approval before activation"
             raise InvalidStateTransitionError(msg)
-        if activator_id == pol.created_by and pol.approved_by is None:  # pragma: no cover
-            msg = "Maker-checker violation"
-            raise ForbiddenError(msg)
+        if pol.status is PolicyStatus.ACTIVE:
+            msg = "Policy is already active"
+            raise InvalidStateTransitionError(msg)
         updated = PolicyRecord(
             tenant_id=pol.tenant_id,
             version=pol.version,
@@ -346,13 +419,21 @@ class PolicyAdminService:
             created_at=pol.created_at,
             activated_at=self.clock.now(),
         )
-        return await self.repo.update_policy(updated)
+        return await self.repo.update_policy(
+            updated, actor=actor, at=self.clock.now(), action="policy.activated", expected=pol
+        )
 
-    async def shadow_policy(self, *, tenant_id: UUID, version: str) -> PolicyRecord:
+    async def shadow_policy(self, *, tenant_id: UUID, version: str, actor: ActorContext) -> PolicyRecord:
         pol = await self.repo.get_policy(tenant_id=tenant_id, version=version)
         if pol is None:
             msg = f"Policy {version!r} not found"
             raise NotFoundError(msg)
+        # Only a simulated, not-yet-live policy may shadow: a DRAFT has no simulation and could
+        # never reach approval from SHADOW, and shadowing the ACTIVE policy would leave the tenant
+        # with no active policy.
+        if pol.status is not PolicyStatus.PENDING_APPROVAL:
+            msg = f"Only a simulated (PENDING_APPROVAL) policy can be shadowed, not {pol.status.value}"
+            raise InvalidStateTransitionError(msg)
         compile_policy(pol.content)
         updated = PolicyRecord(
             tenant_id=pol.tenant_id,
@@ -366,7 +447,9 @@ class PolicyAdminService:
             created_at=pol.created_at,
             activated_at=pol.activated_at,
         )
-        return await self.repo.update_policy(updated)
+        return await self.repo.update_policy(
+            updated, actor=actor, at=self.clock.now(), action="policy.shadowed", expected=pol
+        )
 
 
 class ModelRegistryService:
@@ -379,7 +462,16 @@ class ModelRegistryService:
     async def list_models(self) -> list[ModelRecord]:
         return await self.repo.list_models()
 
-    async def register_model(self, params: ModelRegistrationInput) -> ModelRecord:
+    async def register_model(self, params: ModelRegistrationInput, *, actor: ActorContext) -> ModelRecord:
+        # A model enters the registry as REGISTERED or SHADOW only. CHAMPION is reached
+        # through promote_model, which enforces the artifact-hash gate and retires the
+        # previous champion; RETIRED is reached by promotion/rollback, never by registration.
+        if params.status not in _REGISTRABLE_MODEL_STATUSES:
+            msg = (
+                f"Models can only be registered as REGISTERED or SHADOW, not {params.status.value}; "
+                "use promotion to make a model CHAMPION"
+            )
+            raise InvalidStateTransitionError(msg)
         return await self.repo.create_model(
             ModelRecord(
                 id=new_id(),
@@ -394,10 +486,11 @@ class ModelRegistryService:
                 status=params.status.value,
                 created_at=self.clock.now(),
                 promoted_at=None,
-            )
+            ),
+            actor=actor,
         )
 
-    async def promote_model(self, *, model_id: UUID) -> ModelRecord:
+    async def promote_model(self, *, model_id: UUID, actor: ActorContext) -> ModelRecord:
         existing = await self.repo.get_model(model_id)
         if existing is None:
             msg = f"Model {model_id} not found"
@@ -413,4 +506,4 @@ class ModelRegistryService:
         ):
             msg = "External model artifact_sha256 is required before CHAMPION promotion"
             raise InvalidStateTransitionError(msg)
-        return await self.repo.promote_model(model_id=model_id, promoted_at=self.clock.now())
+        return await self.repo.promote_model(model_id=model_id, promoted_at=self.clock.now(), actor=actor)

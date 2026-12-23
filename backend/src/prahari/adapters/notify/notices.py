@@ -17,6 +17,8 @@ from prahari.core.money import Paise, format_inr
 from prahari.core.timeutil import IST, ensure_utc
 from prahari.domain.holds import mask_account_number
 
+_APPROVED = "APPROVED"
+
 
 @dataclass(frozen=True, slots=True)
 class RenderedNotice:
@@ -50,8 +52,15 @@ class NoticeRenderer:
         language: str = "en",
         channel: str = "IN_APP",
         context: dict[str, Any],
+        allow_unreviewed: bool = False,
     ) -> RenderedNotice:
-        """Render `<template_id>.<language>.<channel>.j2`, falling back to `en` if locale absent."""
+        """Render `<template_id>.<language>.<channel>.j2`.
+
+        Falls back to the `en` source template when the locale is absent **or** its
+        translation has not been approved: a customer must never receive a legal SOP
+        notice in an unreviewed translation. ``allow_unreviewed=True`` is only for
+        translation-review previews, never for customer delivery.
+        """
         chosen_lang = language
         path = self._dir / f"{template_id}.{chosen_lang}.{channel}.j2"
         if not path.exists() and chosen_lang != "en":
@@ -62,9 +71,13 @@ class NoticeRenderer:
             raise FileNotFoundError(msg)
 
         raw_bytes = path.read_bytes()
+        version, review_status, body_tpl = _split_front_matter(raw_bytes.decode("utf-8"))
+        if chosen_lang != "en" and review_status != _APPROVED and not allow_unreviewed:
+            chosen_lang = "en"
+            path = self._dir / f"{template_id}.en.{channel}.j2"
+            raw_bytes = path.read_bytes()
+            version, review_status, body_tpl = _split_front_matter(raw_bytes.decode("utf-8"))
         sha256 = hashlib.sha256(raw_bytes).hexdigest()
-        raw_text = raw_bytes.decode("utf-8")
-        version, review_status, body_tpl = _split_front_matter(raw_text)
         rendered = self._env.from_string(body_tpl).render(**context).strip()
         return RenderedNotice(
             template_id=template_id,
@@ -77,17 +90,27 @@ class NoticeRenderer:
         )
 
 
+_NO_REVIEW_RECORD = "NO_REVIEW_RECORD"
+
+
 def _split_front_matter(text: str) -> tuple[str, str, str]:
+    """Split `---` YAML front matter from the template body.
+
+    Line endings are normalised first (a CRLF checkout must parse the same as LF). A template
+    without a readable review record is never treated as APPROVED: it gets `NO_REVIEW_RECORD`,
+    so a translation without one falls back to English instead of reaching a customer.
+    """
     expected_parts = 2
+    text = text.replace("\r\n", "\n")
     if not text.startswith("---\n"):
-        return "1.0.0", "APPROVED", text
+        return "1.0.0", _NO_REVIEW_RECORD, text
     parts = text.split("\n---\n", 1)
     if len(parts) != expected_parts:
-        return "1.0.0", "APPROVED", text
+        return "1.0.0", _NO_REVIEW_RECORD, text
     meta_raw, body = parts
     meta = yaml.safe_load(meta_raw[4:]) or {}
     version = str(meta.get("version", "1.0.0"))
-    review_status = str(meta.get("review_status", "APPROVED"))
+    review_status = str(meta.get("review_status", _NO_REVIEW_RECORD))
     return version, review_status, body
 
 

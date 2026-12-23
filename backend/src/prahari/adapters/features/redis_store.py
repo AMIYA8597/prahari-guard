@@ -24,6 +24,11 @@ from prahari.ports.feature_store import (
 _LUA_PATH = Path(__file__).with_name("lua") / "features_v1.lua"
 _FEATURES_LUA: str = _LUA_PATH.read_text(encoding="utf-8")
 
+# 7-day hourly rollup: buckets older than this many hours before the current one are trimmed.
+_ROLLUP_WINDOW_HOURS = 7 * 24
+# Per-payer payee edge map cap; the least recently paid payee is evicted beyond it.
+_MAX_PAYEE_EDGES_PER_PAYER = 1000
+
 _RECORD_ATTEMPT_LUA = """
 local at_ms = tonumber(ARGV[1])
 local cutoff_24h = tonumber(ARGV[3])
@@ -36,8 +41,21 @@ redis.call("ZADD", KEYS[1], at_ms, ARGV[2])
 redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", cutoff_24h)
 redis.call("EXPIRE", KEYS[1], 90000)
 
-redis.call("HINCRBY", KEYS[2], "c:" .. ARGV[4], 1)
+local first_in_bucket = redis.call("HINCRBY", KEYS[2], "c:" .. ARGV[4], 1) == 1
 redis.call("HINCRBY", KEYS[2], "s:" .. ARGV[4], math.floor(amount_paise))
+-- Once per new hour bucket, drop buckets older than the 7-day window so an active payer's
+-- rollup stays bounded (~3 x 169 fields) instead of growing for as long as the key is written.
+local min_bucket = tonumber(ARGV[7])
+if first_in_bucket and min_bucket ~= nil then
+    local fields = redis.call("HKEYS", KEYS[2])
+    for _, f in ipairs(fields) do
+        local sep = string.find(f, ":", 1, true)
+        local hb = sep and tonumber(string.sub(f, sep + 1)) or nil
+        if hb ~= nil and hb < min_bucket then
+            redis.call("HDEL", KEYS[2], f)
+        end
+    end
+end
 if ARGV[6] == "1" then
     redis.call("HINCRBY", KEYS[2], "np:" .. ARGV[4], 1)
 end
@@ -82,6 +100,24 @@ edge["payment_count"] = (tonumber(edge["payment_count"]) or 0) + 1
 edge["total_paise"] = (tonumber(edge["total_paise"]) or 0) + math.floor(amount_paise)
 edge["last_paid_ms"] = at_ms
 redis.call("HSET", KEYS[2], payee_bidx_hex, cjson.encode(edge))
+-- Bound the per-payer payee map: past the cap, evict the least recently paid payee.
+local max_edges = tonumber(ARGV[5])
+if max_edges ~= nil and redis.call("HLEN", KEYS[2]) > max_edges then
+    local all = redis.call("HGETALL", KEYS[2])
+    local oldest_field = nil
+    local oldest_ms = nil
+    for i = 1, #all, 2 do
+        local ok, e = pcall(cjson.decode, all[i + 1])
+        local ms = (ok and type(e) == "table" and tonumber(e["last_paid_ms"])) or 0
+        if all[i] ~= payee_bidx_hex and (oldest_ms == nil or ms < oldest_ms) then
+            oldest_ms = ms
+            oldest_field = all[i]
+        end
+    end
+    if oldest_field ~= nil then
+        redis.call("HDEL", KEYS[2], oldest_field)
+    end
+end
 redis.call("EXPIRE", KEYS[2], 7776000)
 return 1
 """
@@ -208,6 +244,7 @@ class RedisFeatureStore:
             str(bucket),
             str(event.amount_paise),
             "1" if event.is_new_payee else "0",
+            str(bucket - _ROLLUP_WINDOW_HOURS),
         ]
         await self._eval_lua(
             name="record_attempt",
@@ -226,7 +263,13 @@ class RedisFeatureStore:
             name="record_executed",
             script=_RECORD_EXECUTED_LUA,
             keys=[f"welford:{t}:{p}", f"edges:{t}:{p}"],
-            args=[repr(x), event.payee_bidx.hex(), str(event.amount_paise), str(at_ms)],
+            args=[
+                repr(x),
+                event.payee_bidx.hex(),
+                str(event.amount_paise),
+                str(at_ms),
+                str(_MAX_PAYEE_EDGES_PER_PAYER),
+            ],
         )
 
     async def set_payee_edge_cache(

@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Request, Response
 
 from prahari.api.idempotency import run_idempotent
+from prahari.api.schemas.bounded import CustomerRef
 from prahari.api.schemas.payments import (
     KillSwitchRequest,
     TrustedContactOut,
@@ -35,7 +36,7 @@ def _actor(request: Request, principal: Principal) -> ActorContext:
 @router.put("/{customer_ref}/controls")
 async def update_customer_controls(
     request: Request,
-    customer_ref: str,
+    customer_ref: CustomerRef,
     payload: KillSwitchRequest,
     principal: Annotated[Principal, Depends(require(Permission.CUSTOMERS_CONTROLS))],
 ) -> dict[str, Any]:
@@ -51,7 +52,7 @@ async def update_customer_controls(
 @router.put("/{customer_ref}/trusted-contact", response_model=TrustedContactOut)
 async def set_trusted_contact(
     request: Request,
-    customer_ref: str,
+    customer_ref: CustomerRef,
     payload: TrustedContactRequest,
     principal: Annotated[Principal, Depends(require(Permission.CUSTOMERS_CONTROLS))],
 ) -> TrustedContactOut:
@@ -69,7 +70,7 @@ async def set_trusted_contact(
 @router.delete("/{customer_ref}/trusted-contact")
 async def revoke_trusted_contact(
     request: Request,
-    customer_ref: str,
+    customer_ref: CustomerRef,
     principal: Annotated[Principal, Depends(require(Permission.CUSTOMERS_CONTROLS))],
 ) -> dict[str, bool]:
     """Revoke the customer's active trusted contact immediately."""
@@ -84,7 +85,7 @@ async def revoke_trusted_contact(
 @router.post("/{customer_ref}/payees/whitelist", response_model=WhitelistPayeeOut)
 async def whitelist_payee(
     request: Request,
-    customer_ref: str,
+    customer_ref: CustomerRef,
     payload: WhitelistPayeeRequest,
     principal: Annotated[Principal, Depends(require(Permission.CUSTOMERS_CONTROLS))],
 ) -> Response:

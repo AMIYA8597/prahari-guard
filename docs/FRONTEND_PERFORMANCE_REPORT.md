@@ -2,6 +2,8 @@
 
 ## 1. Build Bundle Analysis (`next build` — Next.js 15.5.29)
 
+> **2026-12-13:** the app now builds on Next.js 16.5.0 (37 routes). The sizes below are from the 15.5.29 build and were not re-measured; Next 16 no longer prints per-route First Load JS in `next build` output.
+
 From the clean production build after final Milestone 13 accessibility fixes:
 
 - **Shared First Load JS by all routes:** `103 kB` (`chunks/1255` 46.3 kB + `chunks/4bd1b696` 54.2 kB + shared chunks 2.32 kB)
@@ -33,5 +35,5 @@ Measured using headless Chromium (`1440x900`) cold-context navigations against `
 ## 3. Performance Engineering Practices Applied
 - **Lazy 3D Scene:** `NetworkFlowScene.tsx` loads React Three Fiber/Three.js dynamically (`ssr: false`) behind an explicit user toggle so operational dashboard charts and alert tables are never blocked on WebGL initialization.
 - **Bounded Graph Expansion:** `GraphExplorerWorkspace` caps node/edge expansions explicitly (`<= 2` hops per expansion click) and tracks zoom/node/edge budgets to keep Cytoscape layout frames fast.
-- **Query Caching:** TanStack Query v5 handles stale-time deduplication (`staleTime: 15_000`) and invalidation only on mutated resource families.
-- **Tree-Shaken Icons & Tables:** `next.config.ts` enables `optimizePackageImports` for `lucide-react` and `@tanstack/react-table`.
+- **Query Caching:** TanStack Query v5 handles stale-time deduplication (`staleTime` set per query, e.g. 60 s for dashboard summaries and 30 s for notifications) and invalidation only on mutated resource families.
+- **Tree-Shaken Icons & Tables:** `next.config.ts` enables `optimizePackageImports` for `lucide-react` and `recharts`.

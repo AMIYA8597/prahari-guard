@@ -33,7 +33,8 @@ def test_scamworld_typologies_hard_negatives_and_no_real_pii(tmp_path: Path) -> 
     rels = ds.relationships_df
 
     assert ds.manifest is not None
-    assert ds.manifest.generator_version == "scamworld-v1.0.0"
+    # v1.1.0: mule background activity, legit dormancy, household shared entities, opened_at fix.
+    assert ds.manifest.generator_version == "scamworld-v1.1.0"
 
     # Ground truth includes legitimate, hard negatives, APP scams, and mule transfers
     labels = set(txns["ground_truth_label"].unique())

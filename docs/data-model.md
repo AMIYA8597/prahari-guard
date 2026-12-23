@@ -32,6 +32,13 @@
 | 11 | `system_tables` | jobs, outbox, idempotency_keys, audit_log + append-only triggers |
 | 12 | `rls_and_grants` | RLS enablement, policies, grants, security-definer lookup functions |
 | 13 | `cron_schedules` | pg_cron schedules, tick ping function (reads Vault) |
+| 14 | `auth_lookup_functions` (20261204153000) | Security-definer pre-tenant auth lookups (API-key prefix, memberships for a user) |
+| 15 | `security_rls_hardening` (20261205120000) | `FORCE ROW LEVEL SECURITY` + policies on `models` (platform-scope writes only), `request_nonces`, `app_config`, `consortium_signals` |
+| 16 | `evidence_files` (20261205130000) | Quarantined case-evidence metadata with tenant RLS |
+| 17 | `token_revocations` (20261205140000) | `revoked_tokens`, `revoked_user_sessions` (FORCE RLS; worker may delete for retention) |
+| 18 | `worker_retention_purge` (20261212120000) | `prahari_worker` may delete from `outbox` (retention purge) |
+| 19 | `case_notes_encrypted_body` (20261212130000) | `case_notes.body_enc` (encrypted), `body` nullable legacy, exactly-one check |
+| 20 | `partition_rls_decision_immutability` (20261213090000) | Partitions of `transactions`/`payment_decisions` locked down (no app-role grants, RLS forced with no policy: access only through the parent's tenant policy); `ensure_monthly_partitions(parent, months_ahead)` SECURITY DEFINER (worker-executable, parent allow-list, locks every new partition); `protect_decision_snapshot` makes every decision column except the state-machine columns immutable; `ping_api_tick()` executable by the owner only and `app_config` read-only for app roles; unique partial index `holds_one_open_account_hold` (SOP I-09) |
 
 ### S7.3 DDL
 
@@ -514,6 +521,9 @@ create table prahari.case_notes (
   body            text not null check (length(body) between 1 and 5000),
   created_at      timestamptz not null
 );
+-- 20261212130000_case_notes_encrypted_body: notes are PII-bearing free text (R13).
+-- body_enc bytea = AES-256-GCM (kid-prefixed, AAD tenant_id); body becomes nullable legacy
+-- plaintext cleared by `prahari encrypt-case-notes`; check: exactly one of body/body_enc.
 create table prahari.case_events (
   id          uuid primary key,
   tenant_id   uuid not null references prahari.tenants(id),
@@ -977,6 +987,6 @@ erDiagram
 
 ### Partitioning & Retention
 
-- **Monthly range partitions:** `prahari.transactions` (partitioned by `occurred_at`) and `prahari.payment_decisions` (partitioned by `created_at`). `prahari.ensure_monthly_partitions()` maintains previous, current, and 2 future months daily via `pg_cron` (`prahari-partitions`). No default partition exists so missing partitions fail loudly. App roles receive no direct grants on child partition tables; all access goes through the parent tables.
-- **Append-only guarantees:** `audit_log`, `payment_events`, `hold_events`, and `case_events` revoke `UPDATE` from `prahari_api`/`prahari_worker` and attach `BEFORE UPDATE OR DELETE` trigger `prahari.forbid_mutation()`. `payment_decisions` enforces immutability of evidence fields (`feature_snapshot`, `payer_score`, `reason_codes`, `policy_hash`) via `prahari.protect_decision_snapshot()`.
+- **Monthly range partitions:** `prahari.transactions` (partitioned by `occurred_at`) and `prahari.payment_decisions` (partitioned by `created_at`). `prahari.ensure_monthly_partitions()` maintains previous, current, and 2 future months; the worker calls it on its first tick and then at most every 6 hours (the `prahari-partitions` pg_cron job also runs it where pg_cron exists). Every partition is locked down by `prahari.lock_down_partition` (no app-role grants, RLS forced). No default partition exists so missing partitions fail loudly. App roles receive no direct grants on child partition tables; all access goes through the parent tables.
+- **Append-only guarantees:** `audit_log`, `payment_events`, `hold_events`, and `case_events` revoke `UPDATE` from `prahari_api`/`prahari_worker` and attach `BEFORE UPDATE OR DELETE` trigger `prahari.forbid_mutation()`. `payment_decisions` enforces immutability of every column except the state-machine columns (`state`, `state_changed_at`, `release_at`, `confirm_expires_at`, `next_deadline_at`, `version`) via `prahari.protect_decision_snapshot()` (migration 20261213090000).
 - **SOP retention:** `holds.retention_until` enforces `max(date_ist(placed_at) + 5 years, account.closed_at + 10 years)` per SOP interpretation I-07.

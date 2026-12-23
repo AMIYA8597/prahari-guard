@@ -12,7 +12,7 @@ import pandas as pd
 from xgboost import XGBClassifier
 
 from ai.features.versioning import MULE_MODEL_TABULAR_FEATURES
-from ai.reproducibility import sha256_file
+from ai.reproducibility import sha256_bytes, sha256_file
 
 
 def extract_mule_feature_matrix(
@@ -98,14 +98,22 @@ class MuleXGBoostModel:
         if expected_sha256 is None:
             msg = f"SHA-256 checksum is required when loading mule model artifact {p}"
             raise ValueError(msg)
-        if sha256_file(p) != expected_sha256:
+        data = p.read_bytes()  # hash and load the same bytes (no swap between check and load)
+        if sha256_bytes(data) != expected_sha256:
             msg = f"Mule model checksum mismatch for {p}"
             raise ValueError(msg)
         clf = XGBClassifier()
-        clf.load_model(str(p))
+        clf.load_model(bytearray(data))
         booster = clf.get_booster()
         raw_feats = booster.attr("prahari_feature_names")
-        feats = tuple(json.loads(raw_feats)) if raw_feats else MULE_MODEL_TABULAR_FEATURES
+        if not raw_feats:
+            # Guessing the tabular schema would silently mis-assign columns for hybrid artifacts.
+            msg = f"Mule model artifact {p} has no prahari_feature_names attribute"
+            raise ValueError(msg)
+        feats = tuple(str(f) for f in json.loads(raw_feats))
+        if booster.num_features() != len(feats):
+            msg = f"Mule model {p} expects {booster.num_features()} features but declares {len(feats)}"
+            raise ValueError(msg)
         raw_seed = booster.attr("prahari_random_state")
         instance = cls(feature_names=feats, random_state=int(raw_seed) if raw_seed else 42)
         instance.clf = clf

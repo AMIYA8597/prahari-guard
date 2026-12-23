@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -500,7 +501,9 @@ class InMemoryInvestigatorRepository:
         out.sort(key=lambda r: r.seq, reverse=True)
         return out[:limit]
 
-    async def verify_audit(self, *, tenant_id: UUID | None) -> VerifyAuditResult:
+    async def verify_audit(
+        self, *, tenant_id: UUID | None, from_seq: int = 1, limit: int = 5000
+    ) -> VerifyAuditResult:
         rows = [
             AuditChainRow(
                 seq=r.seq,
@@ -518,4 +521,16 @@ class InMemoryInvestigatorRepository:
             )
             for r in sorted((x for x in self.audit_rows if x.tenant_id == tenant_id), key=lambda x: x.seq)
         ]
-        return verify_audit_chain(rows)
+        prev = GENESIS_PREV_HASH
+        if from_seq > 1:
+            anchors = [r.hash for r in rows if r.seq == from_seq - 1]
+            if not anchors:
+                return VerifyAuditResult(
+                    ok=False, checked_count=0, broken_at_seq=from_seq - 1, reason="anchor not found"
+                )
+            prev = anchors[0]
+        window = [r for r in rows if r.seq >= from_seq]
+        res = verify_audit_chain(window[:limit], start_seq=from_seq, start_prev_hash=prev)
+        if res.ok and len(window) > limit:
+            return replace(res, next_from_seq=from_seq + limit)
+        return res

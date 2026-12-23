@@ -37,7 +37,9 @@ class ConsortiumLinkIn(BaseModel):
     net_id_a: HexDigest
     net_id_b: HexDigest
     link_type: ConsortiumLinkType
-    weight: Decimal = Field(default=Decimal("1.0"), ge=Decimal("0"))
+    weight: Decimal = Field(
+        default=Decimal("1.0"), ge=Decimal("0"), le=Decimal("1000"), max_digits=10, decimal_places=4
+    )
 
     @field_validator("net_id_a", "net_id_b")
     @classmethod

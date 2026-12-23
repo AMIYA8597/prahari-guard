@@ -58,3 +58,12 @@ desktop.ini
 
 # Archived pre-bootstrap prototype
 _legacy/
+
+# Key material (never commit; R12)
+*.pem
+*.key
+*.p12
+*.pfx
+supabase/signing_keys.json
+
+ai/artifacts/reports/evidently_amount_smurfing.html

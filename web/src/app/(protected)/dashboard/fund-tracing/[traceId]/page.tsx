@@ -27,6 +27,7 @@ import {
   type TraceRecommendationOut,
   type TraceRecommendationsListOut,
 } from "@/types/api/contracts";
+import { apiPath } from "@/lib/api/path";
 
 export default function TraceDetailPage() {
   const params = useParams<{ traceId: string }>();
@@ -44,14 +45,14 @@ export default function TraceDetailPage() {
   const traceQ = useQuery({
     queryKey: queryKeys.trace(traceId),
     enabled: canRead,
-    queryFn: () => apiClient.get<TraceOut>(`/v1/traces/${traceId}`, { schema: TraceOutSchema }),
+    queryFn: () => apiClient.get<TraceOut>(apiPath`/v1/traces/${traceId}`, { schema: TraceOutSchema }),
   });
 
   const recsQ = useQuery({
     queryKey: queryKeys.traceRecs(traceId),
     enabled: canRead,
     queryFn: () =>
-      apiClient.get<TraceRecommendationsListOut>(`/v1/traces/${traceId}/recommendations`, {
+      apiClient.get<TraceRecommendationsListOut>(apiPath`/v1/traces/${traceId}/recommendations`, {
         schema: TraceRecommendationsListOutSchema,
       }),
   });
@@ -59,9 +60,9 @@ export default function TraceDetailPage() {
   const actMut = useMutation({
     mutationFn: ({ recId, mode, reason }: { recId: string; mode: "accept" | "reject"; reason: string }) => {
       if (mode === "accept") {
-        return apiClient.post(`/v1/trace-recommendations/${recId}:accept`, {});
+        return apiClient.post(apiPath`/v1/trace-recommendations/${recId}:accept`, {});
       }
-      return apiClient.post(`/v1/trace-recommendations/${recId}:reject`, { reason });
+      return apiClient.post(apiPath`/v1/trace-recommendations/${recId}:reject`, { reason });
     },
     onSuccess: async () => {
       setActionRec(null);

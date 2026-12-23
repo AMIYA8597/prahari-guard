@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from pydantic import AwareDatetime
 
 from prahari.adapters.db.repositories.trace_repo import PostgresTraceRepository
 from prahari.api.idempotency import run_idempotent
@@ -220,7 +220,7 @@ async def get_account_neighbourhood(
     account_id: UUID,
     principal: Annotated[Principal, Depends(require(Permission.GRAPH_READ))],
     hops: Annotated[int, Query(ge=1, le=3)] = 2,
-    since: Annotated[datetime | None, Query()] = None,
+    since: Annotated[AwareDatetime | None, Query()] = None,
 ) -> AccountNeighbourhoodOut:
     g = await _svc(request).get_neighbourhood(
         tenant_id=principal.tenant_id,

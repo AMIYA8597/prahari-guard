@@ -250,11 +250,14 @@ class Part1PayerModelAdapter:
             event_ts=self._clock_fn(),
         )
         assessment = self._provider.score_payment_sync(ctx)
-        top_codes = tuple(r.code for r in assessment.explanation.top_reasons)
+        # Only contributions that raised the score are reasons/fired indicators for Part 1;
+        # risk-lowering SHAP items stay in the analyst explanation only.
+        raising = [r for r in assessment.explanation.top_reasons if r.direction == "INCREASED_RISK"]
+        top_codes = tuple(r.code for r in raising)
         return ModelScoreResult(
             score=float(assessment.calibrated_score),
             band=assessment.risk_band,
             model_label=f"{assessment.model_name}@{assessment.model_version}",
             top_reasons=top_codes,
-            fired_indicators=tuple(r.feature_name for r in assessment.explanation.top_reasons),
+            fired_indicators=tuple(r.feature_name for r in raising),
         )

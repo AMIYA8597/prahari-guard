@@ -29,9 +29,11 @@ def test_calibration_fit_compare_save_and_ece(tmp_path: Path) -> None:
         save_path=cal_path,
     )
     assert meta.method in ("isotonic", "sigmoid")
-    assert "uncalibrated" in cmp_dict
-    assert "isotonic" in cmp_dict
-    assert "sigmoid" in cmp_dict
+    # Keys name where each score was measured: both candidates are compared out-of-fold.
+    assert "uncalibrated_cal" in cmp_dict
+    assert "isotonic_oof" in cmp_dict
+    assert "sigmoid_oof" in cmp_dict
+    assert meta.evaluation_split == "calibration_out_of_fold"
     assert cal_path.exists()
 
     loaded = ProbabilityCalibrator.load(cal_path, expected_sha256=meta.calibrator_sha256)

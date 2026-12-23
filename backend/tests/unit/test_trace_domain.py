@@ -202,3 +202,28 @@ def test_cycles_and_truncation_caps_t_trc_03_and_06() -> None:
     )
     assert res_trunc.truncated is True
     assert res_trunc.untraceable_paise == 500_000
+
+
+def test_a_full_debit_page_marks_the_trace_truncated() -> None:
+    """More outflows than the per-node page: the result must say truncated, never look complete."""
+    t0 = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
+    tb = uuid4()
+    a = AccountKey(tb, uuid4())
+    debits = [
+        DebitRecord(
+            txn_id=uuid4(),
+            account=a,
+            at=t0 + timedelta(minutes=i + 1),
+            amount_paise=1_000,
+            rail=PaymentRail.UPI,
+            balance_after_paise=1_000_000 - (i + 1) * 1_000,
+            rrn=None,
+        )
+        for i in range(5)
+    ]
+    ledger = _DictLedger(debits={a: debits}, cps={}, balances={a: 995_000})
+    seed = [SeedCredit(account=a, amount_paise=1_000_000, at=t0)]
+    params = TraceParams(now=t0 + timedelta(hours=1))
+    assert run_trace(seed, strategy=TraceStrategy.LIFO, params=params, ledger=ledger).truncated is False
+    capped = TraceParams(now=t0 + timedelta(hours=1), max_debits_per_node=3)
+    assert run_trace(seed, strategy=TraceStrategy.LIFO, params=capped, ledger=ledger).truncated is True

@@ -24,6 +24,20 @@ from ai.investigator.validation import validate_investigation_draft
 from ai.rag.citations import RagCitation
 from prahari.domain.investigator import EvidenceItem
 
+# Every read-only lookup the graph performs, in order (used to report budget-skipped calls).
+PLANNED_TOOL_CALLS: tuple[str, ...] = (
+    "get_case_summary",
+    "get_case_evidence",
+    "get_case_transactions",
+    "get_risk_evaluation",
+    "get_payer_shap_reasons",
+    "get_beneficiary_risk",
+    "get_graph_neighbourhood",
+    "get_fund_trace",
+    "get_hold_history",
+    "search_approved_policy_documents",
+)
+
 
 class InvestigatorGraphState(TypedDict, total=False):
     request: InvestigationRequest
@@ -187,6 +201,16 @@ class GroundedInvestigatorAgent:
         ben_risk = state.get("beneficiary_risk", {})
 
         gaps: list[EvidenceGap] = []
+        executed = set(state.get("tool_calls_executed", []))
+        skipped = [name for name in PLANNED_TOOL_CALLS if name not in executed]
+        if skipped:
+            gaps.append(
+                EvidenceGap(
+                    gap_code="TOOL_BUDGET_EXHAUSTED",
+                    description=f"Tool budget stopped these lookups: {', '.join(skipped)}.",
+                    impact="The draft omits that context; analyst must review it manually.",
+                )
+            )
         if not items:
             gaps.append(
                 EvidenceGap(

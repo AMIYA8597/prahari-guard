@@ -33,6 +33,7 @@ from prahari.api.v1.admin_risk_feeds import router as admin_risk_feeds_router
 from prahari.api.v1.cases import router as cases_router
 from prahari.api.v1.consortium import router as consortium_router
 from prahari.api.v1.customers import router as customers_router
+from prahari.api.v1.deps_b6 import build_payer_model
 from prahari.api.v1.dev_scenarios import router as dev_scenarios_router
 from prahari.api.v1.evidence import router as evidence_router
 from prahari.api.v1.health import router as health_router
@@ -151,6 +152,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app_instance.state.db_engine = create_db_engine(cfg)
         if cfg.REDIS_URL is not None and getattr(app_instance.state, "redis", None) is None:
             app_instance.state.redis = create_redis_client(cfg)
+        if cfg.PAYER_MODEL_PROVIDER == "onnx" and getattr(app_instance.state, "payer_model", None) is None:
+            # Load (and checksum-verify) the ONNX model before serving: a bad model in prod
+            # fails startup instead of the first scoring request. Off the loop: it is file I/O.
+            app_instance.state.payer_model = await asyncio.to_thread(build_payer_model, cfg)
         worker_handle = _start_inprocess_worker(app_instance, cfg)
         try:
             yield

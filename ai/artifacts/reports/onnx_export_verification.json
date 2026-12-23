@@ -1,7 +1,13 @@
 {
   "model_version": "payer-lgbm-v1",
-  "onnx_artifact_path": "D:\\work\\prahari-Guard\\ai\\artifacts\\models\\payer-lgbm-v1.onnx",
-  "onnx_artifact_sha256": "83059c3a2013335aa6266f22ac6d6ee6197062ad4180304ad7f44bdb0f7b01fb",
-  "max_abs_diff": 8.745678890809128e-08,
+  "onnx_artifact_path": "artifacts/models/payer-lgbm-v1.onnx",
+  "onnx_artifact_sha256": "80a31a5d6e207b4d6561a060701a6e0feb36dadf4472dde8de63f33a9b3fb020",
+  "random_rows": 32,
+  "random_max_abs_diff": 8.050475016913722e-08,
+  "real_rows": 512,
+  "real_rows_with_missing": 512,
+  "real_max_abs_diff": 2.711362574459031e-07,
+  "max_abs_diff": 2.711362574459031e-07,
+  "tolerance": 0.0001,
   "parity_ok": true
 }

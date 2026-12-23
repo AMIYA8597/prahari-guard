@@ -16,6 +16,36 @@ from prahari.ports.auth import TokenRevocationStore
 _logger = get_logger(__name__)
 _VALID_TOKEN_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,256}$")
 
+# Monotonic Lua update: never regress a revoked_usr timestamp backwards on out-of-order writes.
+_REVOKE_USER_MAX_LUA = """
+local cur = tonumber(redis.call("GET", KEYS[1]))
+local incoming = tonumber(ARGV[1])
+local ttl = tonumber(ARGV[2])
+if incoming == nil or ttl == nil then
+    return redis.error_reply("ERR invalid revoke_user args")
+end
+if cur == nil or incoming > cur then
+    redis.call("SET", KEYS[1], tostring(incoming), "EX", math.max(1, math.floor(ttl)))
+    return 1
+end
+redis.call("EXPIRE", KEYS[1], math.max(1, math.floor(ttl)))
+return 0
+"""
+
+# Monotonic Lua update: never shorten an existing token revocation TTL on duplicate writes.
+_MONOTONIC_EXAT_LUA = """
+local incoming_exat = tonumber(ARGV[1])
+if incoming_exat == nil then
+    return redis.error_reply("ERR invalid revoke_token args")
+end
+local cur_ttl = redis.call("EXPIRETIME", KEYS[1])
+if cur_ttl == nil or cur_ttl == -2 or (cur_ttl >= 0 and incoming_exat > cur_ttl) then
+    redis.call("SET", KEYS[1], "1", "EXAT", math.max(1, math.floor(incoming_exat)))
+    return 1
+end
+return 0
+"""
+
 
 def validate_token_id(token_id: str) -> str:
     """Validate token revocation identifier format (prevents key injection or empty keys)."""
@@ -90,7 +120,11 @@ class ResilientTokenRevocationStore:
         try:
             exat_ts = max(1, int(expires_at_ts) + 60)
             async with asyncio.timeout(self._timeout_seconds):
-                await self._redis.set(f"revoked_tok:{token_id}", "1", exat=exat_ts)
+                eval_fn = getattr(self._redis, "eval", None)
+                if callable(eval_fn):
+                    await eval_fn(_MONOTONIC_EXAT_LUA, 1, f"revoked_tok:{token_id}", str(exat_ts))
+                else:
+                    await self._redis.set(f"revoked_tok:{token_id}", "1", exat=exat_ts)
         except Exception as exc:
             FEATURE_STORE_ERRORS_TOTAL.labels(impl="token_revocation_redis").inc()
             _logger.warning("redis_token_revoke_fallback", exc_type=type(exc).__name__)
@@ -122,7 +156,17 @@ class ResilientTokenRevocationStore:
             return
         try:
             async with asyncio.timeout(self._timeout_seconds):
-                await self._redis.set(f"revoked_usr:{user_id}", str(revoked_at_ts), ex=86400 * 30)
+                eval_fn = getattr(self._redis, "eval", None)
+                if callable(eval_fn):
+                    await eval_fn(
+                        _REVOKE_USER_MAX_LUA,
+                        1,
+                        f"revoked_usr:{user_id}",
+                        repr(revoked_at_ts),
+                        str(86400 * 30),
+                    )
+                else:
+                    await self._redis.set(f"revoked_usr:{user_id}", str(revoked_at_ts), ex=86400 * 30)
         except Exception as exc:
             FEATURE_STORE_ERRORS_TOTAL.labels(impl="token_revocation_redis").inc()
             _logger.warning("redis_user_revoke_fallback", exc_type=type(exc).__name__)

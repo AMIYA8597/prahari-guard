@@ -12,6 +12,7 @@ import pandas as pd
 
 from ai.calibration.calibrator import ProbabilityCalibrator, fit_and_compare_calibrators
 from ai.config_loader import ensure_ai_directories, load_ai_config
+from ai.evaluation.leakage_checks import check_payer_training_integrity
 from ai.evaluation.metrics import compute_classification_metrics
 from ai.evaluation.temporal_evaluation import temporal_train_val_cal_test_split
 from ai.evaluation.threshold_analysis import select_threshold_profiles
@@ -23,7 +24,13 @@ from ai.models.baselines.rules_baseline import PayerRulesBaseline
 from ai.models.baselines.xgboost_baseline import XGBoostTabularBaseline
 from ai.models.payer.evaluate import evaluate_payer_test_split
 from ai.models.payer.model import PayerLightGBMModel
-from ai.reproducibility import AI_ROOT, get_git_commit_sha, log_mlflow_experiment, set_global_seed
+from ai.reproducibility import (
+    AI_ROOT,
+    get_git_commit_sha,
+    log_mlflow_experiment,
+    portable_artifact_ref,
+    set_global_seed,
+)
 from ai.schemas.model_schema import ModelManifest
 from ai.simulation.scamworld.generator import ScamWorldConfig, generate_scamworld_dataset
 
@@ -77,7 +84,9 @@ def run_payer_training_pipeline(
         accts = accounts_df
         ds_ver = f"custom-s{dataset_seed}"
 
-    feat_df = build_offline_payer_feature_dataset(txns, accts, include_payee_risk_snapshot=True)
+    # Serving parity: train on exactly the features the live fs-1 path can compute (P3 item 23).
+    builder_kwargs = {"include_payee_risk_snapshot": True, "serving_parity": True}
+    feat_df = build_offline_payer_feature_dataset(txns, accts, **builder_kwargs)
     splits = temporal_train_val_cal_test_split(feat_df)
 
     x_train = extract_payer_feature_matrix(splits.train)
@@ -161,7 +170,9 @@ def run_payer_training_pipeline(
     )
 
     # Stage 6: Probability Calibration on dedicated `cal` split (never test!)
+    # Selection is out-of-fold on `cal`; reported Brier/ECE are on `val`, which the calibrator never saw.
     cal_path = art_root / "calibrators" / f"{model_version}_calibrator.json"
+    raw_val_scores = best_model.predict_proba(x_val)
     calibrator, cal_meta, cal_comparison = fit_and_compare_calibrators(
         raw_cal=best_model.predict_proba(x_cal),
         y_cal=y_cal,
@@ -169,9 +180,13 @@ def run_payer_training_pipeline(
         dataset_version=ds_ver,
         calibrator_version=f"{model_version}-cal-1",
         save_path=cal_path,
+        raw_holdout=raw_val_scores,
+        y_holdout=y_val,
+        holdout_name="val",
+        seed=seed,
     )
     cal_test_scores = calibrator.predict_proba(raw_test_scores)
-    cal_val_scores = calibrator.predict_proba(best_model.predict_proba(x_val))
+    cal_val_scores = calibrator.predict_proba(raw_val_scores)
 
     # Threshold selection strictly on validation split
     thresholds = select_threshold_profiles(y_val, cal_val_scores, alert_budget_frac=0.02, max_fp_per_1k=5.0)
@@ -198,6 +213,15 @@ def run_payer_training_pipeline(
         verify_batch=x_test[: min(64, len(x_test))],
     )
 
+    leakage_report = check_payer_training_integrity(
+        split_frames={"train": splits.train, "val": splits.val, "cal": splits.cal, "test": splits.test},
+        feature_columns=PAYER_MODEL_NUMERIC_FEATURES,
+        txns_df=txns,
+        accounts_df=accts,
+        full_feature_df=feat_df,
+        builder_kwargs=builder_kwargs,
+    )
+
     manifest = ModelManifest(
         model_name="payer_app_risk",
         model_version=model_version,
@@ -221,15 +245,16 @@ def run_payer_training_pipeline(
         metrics={k: float(v) for k, v in test_eval["metrics"].items() if isinstance(v, int | float)},
         calibration=cal_meta,
         thresholds=thresholds,
-        artifact_path=str(model_path),
+        artifact_path=portable_artifact_ref(model_path),
         artifact_sha256=model_sha,
-        onnx_artifact_path=str(onnx_path),
+        onnx_artifact_path=portable_artifact_ref(onnx_path),
         onnx_artifact_sha256=onnx_sha,
         inference_requirements={
             "onnx_max_abs_diff": onnx_diff,
             "n_features": len(PAYER_MODEL_NUMERIC_FEATURES),
         },
-        leakage_checks_passed=True,
+        leakage_checks_passed=bool(leakage_report["passed"]),
+        leakage_report=leakage_report,
         model_card_path="docs/MODEL_CARD.md",
         approval_state="CALIBRATED",
     )

@@ -49,6 +49,11 @@ class InMemoryCasesRepository:
         self.ready_str_case_ids: set[UUID] = set()
         self.outbox: list[dict[str, Any]] = []
         self.str_check_jobs: list[UUID] = []
+        # (tenant_id, user_id) pairs with an active membership; mirrors prahari.memberships.
+        self.members: set[tuple[UUID, UUID]] = set()
+
+    def register_member(self, tenant_id: UUID, user_id: UUID) -> None:
+        self.members.add((tenant_id, user_id))
 
     async def upsert_mule_evaluation(self, cmd: UpsertMuleEvalCmd) -> MuleProfileRecord:
         prof = MuleProfileRecord(
@@ -238,6 +243,9 @@ class InMemoryCasesRepository:
             msg = "Case not found"
             raise NotFoundError(msg)
         ensure_case_open(c.status)
+        if (actor.tenant_id, assignee_user_id) not in self.members:
+            msg = "Assignee not found"
+            raise NotFoundError(msg)
         if c.version != expected_version:
             msg = "Case version conflict"
             raise ConflictError(msg)

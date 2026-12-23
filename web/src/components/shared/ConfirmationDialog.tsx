@@ -49,15 +49,42 @@ export function ConfirmationDialog({
 }: ConfirmationDialogProps) {
   const [remarks, setRemarks] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const busy = loading || submitting;
+
+  const [prevOpen, setPrevOpen] = useState(open);
+
+  // Reset whenever the parent closes the dialog (e.g. after a successful action), so stale
+  // remarks never carry into the next confirmation. Adjusting state during render on a prop
+  // change is React's recommended alternative to a reset effect.
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (!open) {
+      setRemarks("");
+      setLocalError(null);
+      setSubmitting(false);
+    }
+  }
 
   const handleConfirm = async () => {
+    if (busy) return;
     const trimmed = remarks.trim();
     if (requireRemarks && trimmed.length < remarksMinLength) {
       setLocalError(`Please enter at least ${remarksMinLength} characters.`);
       return;
     }
     setLocalError(null);
-    await onConfirm(trimmed);
+    setSubmitting(true);
+    try {
+      await onConfirm(trimmed);
+    } catch (err) {
+      // Parents usually surface errors via `errorMessage`; never leave a rejection unhandled.
+      if (!errorMessage) {
+        setLocalError(err instanceof Error && err.message ? err.message : "The action failed. Try again.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleOpenChange = (next: boolean) => {
@@ -94,6 +121,11 @@ export function ConfirmationDialog({
               {localError && <p className="text-xs text-red-700 dark:text-red-400">{localError}</p>}
             </div>
           )}
+          {!requireRemarks && localError && (
+            <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+              {localError}
+            </p>
+          )}
           {errorMessage && (
             <div
               role="alert"
@@ -105,11 +137,11 @@ export function ConfirmationDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={loading}>
+          <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={busy}>
             {cancelLabel}
           </Button>
-          <Button variant={variant} onClick={handleConfirm} disabled={loading}>
-            {loading ? "Processing..." : confirmLabel}
+          <Button variant={variant} onClick={handleConfirm} disabled={busy}>
+            {busy ? "Processing..." : confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

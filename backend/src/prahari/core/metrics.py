@@ -93,3 +93,15 @@ SECURITY_EVENTS_TOTAL = Counter(
     "Total security-relevant events by category and outcome.",
     labelnames=["event", "outcome"],
 )
+
+WEBHOOK_DELIVERIES_TOTAL = Counter(
+    "prahari_webhook_deliveries_total",
+    "Webhook delivery job outcomes (delivered, failed, not_configured)",
+    ["outcome"],
+)
+
+IDEMPOTENCY_STORE_ERRORS_TOTAL = Counter(
+    "prahari_idempotency_store_errors_total",
+    "Idempotency bookkeeping failures after the handler ran (operation: complete, release).",
+    ["operation"],
+)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -23,6 +23,7 @@ from prahari.domain.enums import (
     Role,
 )
 from prahari.domain.holds import (
+    HoldDeadlineKind,
     HoldEligibilityInput,
     HoldView,
     compute_activation_deadlines,
@@ -112,6 +113,13 @@ def test_explanation_day5_and_late_day25_and_continuation_caps() -> None:
     assert st_l is HoldState.UNDER_REVIEW
     assert is_late is True
     assert dec_due_l == snap.decision_due_at
+
+    # A follow-up document after the first on-time explanation must not move the deadline.
+    reviewing = replace(
+        view, state=HoldState.UNDER_REVIEW, explanation_received_at=t_day5, decision_due_at=dec_due
+    )
+    _, _, dec_due_again = compute_explanation_intake(reviewing, received_at=t0 + timedelta(days=8), cfg=cfg)
+    assert dec_due_again == dec_due
 
     # T-SOP-07: CONTINUE_AND_REPORT on day 12 (Dec 13) -> start of day 43 (Jan 13)
     ref12 = t0 + timedelta(days=12)
@@ -345,10 +353,33 @@ def test_notices_multilingual_sop_fields_and_masking_and_retention() -> None:
         assert "99887766" not in r.body
         assert "HOLD-001" in r.body
         assert "A. Sen" in r.body
-        if lang == "en":
-            assert r.review_status == "APPROVED"
-        else:
-            assert r.review_status == "NEEDS_NATIVE_REVIEW"
+        # hi/bn translations are NEEDS_NATIVE_REVIEW, so customers get the approved en source.
+        assert r.review_status == "APPROVED"
+        assert r.language == "en"
+        if lang != "en":
+            preview = renderer.render(
+                template_id="HOLD_PLACED_AMOUNT",
+                language=lang,
+                context={
+                    "hold_ref": "HOLD-001",
+                    "account_masked": "XXXX4321",
+                    "amount_inr": "₹2,500.00",
+                    "amount_formatted": "₹2,500.00",
+                    "reason": "PAYEE_PASS_THROUGH_FAST",
+                    "reasons_text": "PAYEE_PASS_THROUGH_FAST",
+                    "explanation_window_days": 20,
+                    "explanation_due_ist": "2026-12-24 15:30 IST",
+                    "nodal_officer_contact": "A. Sen",
+                    "ncrp_ack_ref": "NCRP-SIM-1",
+                    "ncrp_note": "NCRP-CFCFRMS (1930)",
+                    "authority": "",
+                    "reference_no": "",
+                },
+                allow_unreviewed=True,
+            )
+            assert preview.language == lang
+            assert preview.review_status == "NEEDS_NATIVE_REVIEW"
+            assert "XXXX4321" in preview.body
 
     cfg = default_sop_config()
     cfg_elapsed = cfg.model_copy(update={"day_counting": DayCounting.ELAPSED_24H})
@@ -433,3 +464,58 @@ def test_hold_maker_checker_blocks_user_prefixed_actor_id() -> None:
             roles=frozenset({Role.COMPLIANCE_OFFICER}),
             cfg=cfg,
         )
+
+
+def test_breached_notice_deadlines_are_not_reselected() -> None:
+    """A missed notice deadline is breached once, then the sweeper moves to the next real deadline."""
+    t0 = datetime(2026, 12, 1, 5, 0, 0, tzinfo=UTC)
+    base = HoldView(
+        id=uuid4(),
+        scope=HoldScope.AMOUNT,
+        amount_paise=500_000,
+        basis=HoldBasis.SUSPECTED_MULE_TRANSACTION,
+        state=HoldState.UNDER_REVIEW,
+        proposed_by="analyst",
+        approved_by=uuid4(),
+        second_approved_by=None,
+        placed_at=t0,
+        notify_due_at=t0 + timedelta(hours=1),
+        notified_at=None,
+        explanation_due_at=t0 + timedelta(days=7),
+        explanation_received_at=None,
+        decision_due_at=t0 + timedelta(days=15),
+        decided_at=None,
+        decision=None,
+        decision_notify_due_at=t0 + timedelta(hours=2),
+        decision_notified_at=None,
+        reference_date=None,
+        auto_release_at=None,
+        max_expiry_at=t0 + timedelta(days=60),
+        lea_valid_until=None,
+    )
+    assert compute_next_deadline(base) == (base.notify_due_at, HoldDeadlineKind.NOTICE_DUE)
+    after_notice = replace(base, notice_breach_recorded=True)
+    assert compute_next_deadline(after_notice) == (
+        base.decision_notify_due_at,
+        HoldDeadlineKind.DECISION_NOTICE_DUE,
+    )
+    after_both = replace(after_notice, decision_notice_breach_recorded=True)
+    assert compute_next_deadline(after_both) == (base.decision_due_at, HoldDeadlineKind.DECISION_DUE)
+    after_decision = replace(after_both, decision_breach_recorded=True)
+    assert compute_next_deadline(after_decision) == (base.max_expiry_at, HoldDeadlineKind.MAX_EXPIRY)
+
+
+def test_retention_from_a_leap_day_rolls_forward_and_never_shortens() -> None:
+    """29 Feb has no anniversary in a non-leap year: retention lands on 1 Mar, never 28 Feb."""
+    cfg = default_sop_config()
+    leap = datetime(2028, 2, 29, 6, 0, tzinfo=UTC)  # 11:30 IST on 29 Feb 2028
+    ret = compute_retention_until(placed_at=leap, account_closed_at=None, cfg=cfg)
+    assert ret == date(2028 + cfg.retention.years_from_hold, 3, 1)
+    # A closure on 29 Feb must not crash either.
+    ret_closed = compute_retention_until(placed_at=leap, account_closed_at=leap, cfg=cfg)
+    assert ret_closed >= ret
+    # Hold activation on a leap day goes through the same path and must succeed.
+    snap = compute_activation_deadlines(
+        placed_at=leap, has_digital_contact=True, account_closed_at=None, cfg=cfg
+    )
+    assert snap.retention_until == ret

@@ -146,7 +146,15 @@ class InMemoryHybridRagStore:
             )
 
         results.sort(key=lambda r: r.hybrid_score, reverse=True)
-        return results[: query.top_k]
+        # Flagged chunks must not consume the top_k slots of clean ones (the reranker quarantines
+        # them later); they are still returned after the clean results so callers can audit them.
+        clean = [r for r in results if not r.suspicious_instruction_detected]
+        flagged = [r for r in results if r.suspicious_instruction_detected]
+        return clean[: query.top_k] + flagged[: query.top_k]
+
+    def chunks_by_id(self) -> dict[str, RagChunk]:
+        """Indexed chunks keyed by id (read-only view for citation verification)."""
+        return {c.chunk_id: c for c in self._chunks}
 
     def stats(self) -> dict[str, Any]:
         return {

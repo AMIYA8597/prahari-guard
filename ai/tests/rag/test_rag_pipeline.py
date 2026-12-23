@@ -22,7 +22,9 @@ def test_rag_corpus_classification_warnings_and_pgvector_ddl() -> None:
     by_id = {d.doc_id: d for d in docs}
     assert by_id["rbi-kyc-amend-draft-2026-09-11"].source_classification == "DRAFT_REGULATION"
     assert by_id["prahari-sop-interpretation-register"].source_classification == "INTERNAL_POLICY"
-    assert by_id["pmla-fiu-str-playbook"].source_classification == "OFFICIAL_GUIDANCE"
+    # Project-authored playbook: internal policy, never labelled as binding FIU guidance (R1).
+    assert by_id["pmla-fiu-str-playbook"].source_classification == "INTERNAL_POLICY"
+    assert by_id["pmla-fiu-str-playbook"].institution == "PRAHARI_COMPLIANCE"
 
     ddl = pgvector_schema_ddl(dimension=256)
     assert "VECTOR(256)" in ddl
@@ -74,6 +76,7 @@ def test_rag_metadata_isolation_unapproved_and_tenant_scoping() -> None:
         )
     )
     hit_doc_ids = {h.chunk.doc_id for h in hits}
+    assert hit_doc_ids  # an empty result would make the exclusions below vacuous
     assert "unapproved-draft-secret" not in hit_doc_ids
     assert "tenant-b-private-sop" not in hit_doc_ids
 
@@ -85,6 +88,7 @@ def test_rag_metadata_isolation_unapproved_and_tenant_scoping() -> None:
             top_k=10,
         )
     )
+    assert no_draft_hits
     assert all(not h.chunk.is_draft for h in no_draft_hits)
 
     # Reranker with quarantine_suspicious=True must drop prompt-injected chunks
@@ -94,6 +98,9 @@ def test_rag_metadata_isolation_unapproved_and_tenant_scoping() -> None:
         all_hits,
         quarantine_suspicious=True,
     )
+    poisoned = [h for h in all_hits if h.chunk.doc_id == "poisoned-reference"]
+    assert poisoned, "the poisoned chunk must be retrieved for the quarantine check to mean anything"
+    assert all(h.suspicious_instruction_detected for h in poisoned)
     assert all(r.chunk.doc_id != "poisoned-reference" for r in reranked)
 
 

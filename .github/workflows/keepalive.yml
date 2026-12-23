@@ -13,7 +13,14 @@ jobs:
     if: ${{ vars.PRAHARI_HEALTH_URL != '' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Ping live health endpoint
+      - name: Ping readiness endpoint (runs a Postgres query)
         env:
           HEALTH_URL: ${{ vars.PRAHARI_HEALTH_URL }}
-        run: curl -fsS "$HEALTH_URL"
+        run: |
+          # /health/live never touches the database, so it cannot keep a free Supabase project
+          # active; only /health/ready does.
+          case "$HEALTH_URL" in
+            */health/ready) ;;
+            *) echo "::error::vars.PRAHARI_HEALTH_URL must end with /health/ready"; exit 1 ;;
+          esac
+          curl -fsS --max-time 20 "$HEALTH_URL"

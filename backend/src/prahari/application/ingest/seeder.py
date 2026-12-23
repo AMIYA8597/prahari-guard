@@ -8,7 +8,7 @@ from uuid import UUID
 
 from faker import Faker
 
-from prahari.api.schemas.ingest import (
+from prahari.application.ingest.schemas import (
     AddVpaRequest,
     DeclaredProfile,
     UpsertAccountRequest,

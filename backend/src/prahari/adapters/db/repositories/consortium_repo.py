@@ -51,6 +51,12 @@ class PostgresConsortiumRepository:
         at = ensure_utc(cmd.now)
         signal_id = new_id()
         async with consortium_tx(self._engine, cmd.actor.tenant_id) as conn:
+            # Serialise signals for one identifier: the aggregate below is recomputed from
+            # history, and two concurrent reports would otherwise each miss the other's row.
+            await conn.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(encode(:net_id, 'hex'), 0))"),
+                {"net_id": cmd.net_id},
+            )
             await conn.execute(
                 insert(tables.consortium_signals).values(
                     id=signal_id,

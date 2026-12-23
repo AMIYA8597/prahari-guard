@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 
-from fastapi.responses import ORJSONResponse
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
@@ -95,7 +95,7 @@ class TrustedProxyAndHttpsMiddleware(BaseHTTPMiddleware):
             and effective_scheme != "https"
             and request.url.path not in _HEALTH_EXEMPT_PATHS
         ):
-            return ORJSONResponse(
+            return JSONResponse(
                 status_code=403,
                 media_type="application/problem+json",
                 content={

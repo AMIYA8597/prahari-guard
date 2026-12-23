@@ -121,7 +121,7 @@ prahari/
 │  ├─ perf/                       # load-test results
 │  └─ interview-notes.md
 ├─ supabase/
-│  ├─ config.toml
+│  ├─ config.jsonc
 │  ├─ migrations/                 # SQL migrations (source of truth)
 │  └─ seed.sql                    # minimal, synthetic, idempotent
 ├─ backend/

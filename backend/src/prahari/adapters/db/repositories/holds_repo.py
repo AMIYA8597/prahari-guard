@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import structlog
 from sqlalchemy import and_, func, insert, select, tuple_, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from prahari.adapters.config_files import default_sop_config
@@ -15,7 +17,7 @@ from prahari.adapters.db import tables
 from prahari.adapters.db.audit import AuditWriteInput, append_audit_entry
 from prahari.adapters.db.uow import platform_tx, tenant_tx
 from prahari.adapters.notify.notices import HoldNoticeRenderInput, NoticeRenderer, render_hold_notice
-from prahari.core.crypto import AesGcmKeyring, CryptoTamperError
+from prahari.core.crypto import AesGcmKeyring
 from prahari.core.errors import ConflictError, NotFoundError, SopViolationError
 from prahari.core.ids import new_id
 from prahari.core.metrics import HOLDS_ACTIVE, SOP_BREACHES_TOTAL, SWEEPER_LAG_SECONDS
@@ -65,6 +67,8 @@ from prahari.ports.holds import (
     SopBreachRecord,
     SopMisReport,
 )
+
+_LOG = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,10 +148,14 @@ class PostgresHoldsRepository:
         async with tenant_tx(self._engine, cmd.actor.tenant_id) as conn:
             acct = (
                 await conn.execute(
-                    select(tables.accounts).where(
+                    select(tables.accounts)
+                    .where(
                         tables.accounts.c.tenant_id == cmd.actor.tenant_id,
                         tables.accounts.c.id == cmd.account_id,
                     )
+                    # Serialises concurrent proposals on one account so the I-09 check below
+                    # cannot be passed twice (the partial unique index is the backstop).
+                    .with_for_update()
                 )
             ).first()
             if acct is None:
@@ -184,27 +192,33 @@ class PostgresHoldsRepository:
             )
 
             hold_id = new_id()
-            await conn.execute(
-                insert(tables.holds).values(
-                    id=hold_id,
-                    tenant_id=cmd.actor.tenant_id,
-                    case_id=cmd.case_id,
-                    account_id=cmd.account_id,
-                    scope=cmd.scope.value,
-                    amount_paise=effective_amt,
-                    basis=cmd.basis.value,
-                    linked_txn_refs=list(cmd.linked_txn_refs),
-                    reason_codes=list(cmd.reason_codes),
-                    justification=cmd.justification,
-                    state=HoldState.PROPOSED.value,
-                    sop_version=self._cfg.sop_version,
-                    proposed_by=cmd.actor.actor_id,
-                    proposed_at=at,
-                    version=1,
-                    created_at=at,
-                    updated_at=at,
+            try:
+                await conn.execute(
+                    insert(tables.holds).values(
+                        id=hold_id,
+                        tenant_id=cmd.actor.tenant_id,
+                        case_id=cmd.case_id,
+                        account_id=cmd.account_id,
+                        scope=cmd.scope.value,
+                        amount_paise=effective_amt,
+                        basis=cmd.basis.value,
+                        linked_txn_refs=list(cmd.linked_txn_refs),
+                        reason_codes=list(cmd.reason_codes),
+                        justification=cmd.justification,
+                        state=HoldState.PROPOSED.value,
+                        sop_version=self._cfg.sop_version,
+                        proposed_by=cmd.actor.actor_id,
+                        proposed_at=at,
+                        version=1,
+                        created_at=at,
+                        updated_at=at,
+                    )
                 )
-            )
+            except IntegrityError as exc:
+                if "holds_one_open_account_hold" in str(exc.orig):
+                    msg = "Account already has an open account-level hold"
+                    raise ConflictError(msg) from exc
+                raise
             await _record_event_and_audit(
                 ctx=_AuditCtx(conn=conn, actor=cmd.actor, at=at),
                 ev=_HoldEventCmd(
@@ -226,7 +240,7 @@ class PostgresHoldsRepository:
             if cur.version != cmd.expected_version:
                 msg = "Hold version conflict"
                 raise ConflictError(msg)
-            view = _row_to_view(cur)
+            view = await _load_view(conn, cur)
             target = validate_first_approval(view, approver_id=approver_uuid)
 
             if target is HoldState.PENDING_SECOND_APPROVAL:
@@ -282,7 +296,7 @@ class PostgresHoldsRepository:
             if cur.version != cmd.expected_version:
                 msg = "Hold version conflict"
                 raise ConflictError(msg)
-            view = _row_to_view(cur)
+            view = await _load_view(conn, cur)
             validate_second_approval(
                 view,
                 second_approver_id=approver_uuid,
@@ -308,7 +322,7 @@ class PostgresHoldsRepository:
             if cur.version != cmd.expected_version:
                 msg = "Hold version conflict"
                 raise ConflictError(msg)
-            target = validate_rejection(_row_to_view(cur))
+            target = validate_rejection(await _load_view(conn, cur))
             upd = (
                 await conn.execute(
                     update(tables.holds)
@@ -347,7 +361,7 @@ class PostgresHoldsRepository:
         at = ensure_utc(cmd.at)
         async with tenant_tx(self._engine, cmd.actor.tenant_id) as conn:
             cur = await _load_hold_or_404(conn, tenant_id=cmd.actor.tenant_id, hold_id=cmd.hold_id)
-            view = _row_to_view(cur)
+            view = await _load_view(conn, cur)
             target, is_late, new_dec_due = compute_explanation_intake(view, received_at=at, cfg=self._cfg)
             exp_id = new_id()
             aad = str(cmd.actor.tenant_id).encode("utf-8")
@@ -407,7 +421,7 @@ class PostgresHoldsRepository:
             if cur.version != cmd.expected_version:
                 msg = "Hold version conflict"
                 raise ConflictError(msg)
-            view = _row_to_view(cur)
+            view = await _load_view(conn, cur)
             target = validate_decision(view, decision=cmd.decision)
 
             has_digital = await _account_has_digital_contact(conn, account_id=cur.account_id)
@@ -424,8 +438,8 @@ class PostgresHoldsRepository:
                 release_reason = cmd.reason
                 template_id = "HOLD_DECISION_REMOVED"
             elif cmd.decision is HoldDecision.CONTINUE_AND_REPORT:
-                ref_date = at
                 ncrp_at = at
+                ref_date = self._cfg.auto_release_reference(decision_at=at, ncrp_reported_at=ncrp_at)
                 max_exp = cur.max_expiry_at or deadline(
                     cur.placed_at or at, self._cfg.max_hold_days, self._cfg.day_counting
                 )
@@ -566,7 +580,7 @@ class PostgresHoldsRepository:
         at = ensure_utc(cmd.at)
         async with tenant_tx(self._engine, cmd.actor.tenant_id) as conn:
             cur = await _load_hold_or_404(conn, tenant_id=cmd.actor.tenant_id, hold_id=cmd.hold_id)
-            view = _row_to_view(cur)
+            view = await _load_view(conn, cur)
             target = validate_lea_instruction(view, instruction=cmd.instruction)
             lea_id = new_id()
             valid_until = ensure_utc(cmd.valid_until) if cmd.valid_until is not None else None
@@ -681,7 +695,7 @@ class PostgresHoldsRepository:
 
     async def get_hold_timeline(self, *, tenant_id: UUID, hold_id: UUID) -> list[HoldEventRecord]:
         async with tenant_tx(self._engine, tenant_id) as conn:
-            await _load_hold_or_404(conn, tenant_id=tenant_id, hold_id=hold_id)
+            await _load_hold_or_404(conn, tenant_id=tenant_id, hold_id=hold_id, for_update=False)
             rows = (
                 await conn.execute(
                     select(tables.hold_events)
@@ -725,7 +739,13 @@ class PostgresHoldsRepository:
             row = (
                 await conn.execute(
                     update(tables.notices)
-                    .where(tables.notices.c.tenant_id == tenant_id, tables.notices.c.id == notice_id)
+                    .where(
+                        tables.notices.c.tenant_id == tenant_id,
+                        tables.notices.c.id == notice_id,
+                        # A retried delivery job must not move sent_at later and turn an
+                        # on-time notice into a late one.
+                        tables.notices.c.sent_at.is_(None),
+                    )
                     .values(sent_at=delivered_at, delivery_status=NoticeDeliveryStatus.SIMULATED.value)
                     .returning(tables.notices)
                 )
@@ -733,10 +753,12 @@ class PostgresHoldsRepository:
             if row is not None and row.hold_id is not None:
                 cur = (
                     await conn.execute(
-                        select(tables.holds).where(
+                        select(tables.holds)
+                        .where(
                             tables.holds.c.tenant_id == tenant_id,
                             tables.holds.c.id == row.hold_id,
                         )
+                        .with_for_update()
                     )
                 ).first()
                 if cur is not None:
@@ -744,7 +766,7 @@ class PostgresHoldsRepository:
                     values: dict[str, Any] = (
                         {"decision_notified_at": delivered_at} if is_dec else {"notified_at": delivered_at}
                     )
-                    view = _row_to_view(cur)
+                    view = await _load_view(conn, cur)
                     upd_view = HoldView(
                         **{
                             **_view_dict(view),
@@ -756,7 +778,9 @@ class PostgresHoldsRepository:
                     values["next_deadline_at"] = nxt[0] if nxt else None
                     values["next_deadline_kind"] = nxt[1].value if nxt else None
                     await conn.execute(
-                        update(tables.holds).where(tables.holds.c.id == cur.id).values(**values)
+                        update(tables.holds)
+                        .where(tables.holds.c.tenant_id == tenant_id, tables.holds.c.id == cur.id)
+                        .values(**values)
                     )
 
     async def sweep_due_holds(self, *, now: datetime, limit: int = 100) -> int:
@@ -768,28 +792,48 @@ class PostgresHoldsRepository:
                 )
             ).all()
 
+        # Fair share: every tenant gets up to ceil(limit / tenants) holds per tick, so an
+        # early tenant's backlog cannot consume the whole budget and starve the others.
+        share = max(1, -(-limit // max(1, len(t_rows))))
         processed = 0
         for t_row in t_rows:
             if processed >= limit:
                 break
-            async with tenant_tx(self._engine, t_row.id) as conn:
-                due_rows = (
-                    await conn.execute(
-                        select(tables.holds)
-                        .where(
-                            tables.holds.c.tenant_id == t_row.id,
-                            tables.holds.c.next_deadline_at.is_not(None),
-                            tables.holds.c.next_deadline_at <= now_utc,
-                        )
-                        .order_by(tables.holds.c.next_deadline_at.asc())
-                        .limit(max(1, limit - processed))
-                        .with_for_update(skip_locked=True)
+            try:
+                processed += await self._sweep_tenant_holds(
+                    t_row.id, now=now_utc, limit=min(share, limit - processed)
+                )
+            except Exception:
+                # One tenant's failure must not abort the sweep for every other tenant.
+                _LOG.exception("hold_sweep_tenant_failed", tenant_id=str(t_row.id))
+        return processed
+
+    async def _sweep_tenant_holds(self, tenant_id: UUID, *, now: datetime, limit: int) -> int:
+        processed = 0
+        async with tenant_tx(self._engine, tenant_id) as conn:
+            due_rows = (
+                await conn.execute(
+                    select(tables.holds)
+                    .where(
+                        tables.holds.c.tenant_id == tenant_id,
+                        tables.holds.c.next_deadline_at.is_not(None),
+                        tables.holds.c.next_deadline_at <= now,
                     )
-                ).all()
-                deps = _HoldNoticeDeps(conn=conn, keyring=self._keyring, renderer=self._renderer)
-                for row in due_rows:
-                    await _sweep_one_hold(deps=deps, row=row, cfg=self._cfg, now=now_utc)
+                    .order_by(tables.holds.c.next_deadline_at.asc())
+                    .limit(limit)
+                    .with_for_update(skip_locked=True)
+                )
+            ).all()
+            deps = _HoldNoticeDeps(conn=conn, keyring=self._keyring, renderer=self._renderer)
+            for row in due_rows:
+                try:
+                    # Savepoint per hold: one bad hold (e.g. undecryptable data) is rolled
+                    # back alone and logged instead of aborting the tenant's whole sweep.
+                    async with conn.begin_nested():
+                        await _sweep_one_hold(deps=deps, row=row, cfg=self._cfg, now=now)
                     processed += 1
+                except Exception:
+                    _LOG.exception("hold_sweep_row_failed", tenant_id=str(tenant_id), hold_id=str(row.id))
         return processed
 
     async def check_str_compliance(
@@ -934,15 +978,18 @@ def _require_user_uuid(actor: HoldActor) -> UUID:
     return actor.user_id
 
 
-async def _load_hold_or_404(conn: AsyncConnection, *, tenant_id: UUID, hold_id: UUID) -> Any:
-    row = (
-        await conn.execute(
-            select(tables.holds).where(
-                tables.holds.c.tenant_id == tenant_id,
-                tables.holds.c.id == hold_id,
-            )
-        )
-    ).first()
+async def _load_hold_or_404(
+    conn: AsyncConnection, *, tenant_id: UUID, hold_id: UUID, for_update: bool = True
+) -> Any:
+    # State-changing paths lock the row: every write below is computed from this read, so
+    # without the lock a concurrent decision or sweep could be overwritten with stale state.
+    stmt = select(tables.holds).where(
+        tables.holds.c.tenant_id == tenant_id,
+        tables.holds.c.id == hold_id,
+    )
+    if for_update:
+        stmt = stmt.with_for_update()
+    row = (await conn.execute(stmt)).first()
     if row is None:
         msg = "Hold not found"
         raise NotFoundError(msg)
@@ -1078,10 +1125,8 @@ async def _create_and_queue_notice(*, deps: _HoldNoticeDeps, cmd: _QueueNoticeCm
         )
     ).one()
     aad = str(h.tenant_id).encode("utf-8")
-    try:
-        acct_num = deps.keyring.decrypt(joined.account_number_enc, aad=aad).decode("utf-8")
-    except CryptoTamperError:
-        acct_num = deps.keyring.decrypt(joined.account_number_enc).decode("utf-8")
+    # Tenant-bound AAD only: a no-AAD fallback would accept a blob copied from another tenant.
+    acct_num = deps.keyring.decrypt(joined.account_number_enc, aad=aad).decode("utf-8")
     rendered = render_hold_notice(
         deps.renderer,
         params=HoldNoticeRenderInput(
@@ -1154,7 +1199,7 @@ async def _create_and_queue_notice(*, deps: _HoldNoticeDeps, cmd: _QueueNoticeCm
 
 async def _sweep_one_hold(*, deps: _HoldNoticeDeps, row: Any, cfg: SopConfig, now: datetime) -> None:
     conn = deps.conn
-    view = _row_to_view(row)
+    view = await _load_view(conn, row)
     cur_state = view.state
     system_actor = HoldActor(
         tenant_id=row.tenant_id,
@@ -1163,7 +1208,12 @@ async def _sweep_one_hold(*, deps: _HoldNoticeDeps, row: Any, cfg: SopConfig, no
         user_id=None,
     )
 
-    if view.notified_at is None and view.notify_due_at is not None and view.notify_due_at <= now:
+    if (
+        view.notified_at is None
+        and view.notify_due_at is not None
+        and view.notify_due_at <= now
+        and not view.notice_breach_recorded
+    ):
         await _record_breach(
             conn=conn,
             cmd=_BreachCmd(
@@ -1178,6 +1228,26 @@ async def _sweep_one_hold(*, deps: _HoldNoticeDeps, row: Any, cfg: SopConfig, no
         SWEEPER_LAG_SECONDS.labels(sweeper="holds").observe(
             max(0.0, (now - view.notify_due_at).total_seconds())
         )
+        view = replace(view, notice_breach_recorded=True)
+
+    if (
+        view.decision_notified_at is None
+        and view.decision_notify_due_at is not None
+        and view.decision_notify_due_at <= now
+        and not view.decision_notice_breach_recorded
+    ):
+        await _record_breach(
+            conn=conn,
+            cmd=_BreachCmd(
+                tenant_id=row.tenant_id,
+                hold_id=row.id,
+                kind=SopBreachKind.DECISION_NOTICE_LATE,
+                due_at=view.decision_notify_due_at,
+                detected_at=now,
+                details={"kind": "HOLD_DECISION_NOTICE"},
+            ),
+        )
+        view = replace(view, decision_notice_breach_recorded=True)
 
     if (
         cur_state is HoldState.ACTIVE_AWAITING_EXPLANATION
@@ -1208,6 +1278,7 @@ async def _sweep_one_hold(*, deps: _HoldNoticeDeps, row: Any, cfg: SopConfig, no
         cur_state is HoldState.UNDER_REVIEW
         and view.decision_due_at is not None
         and view.decision_due_at <= now
+        and not view.decision_breach_recorded
         and (view.max_expiry_at is None or view.max_expiry_at > now)
     ):
         eff = view.decision_due_at
@@ -1446,6 +1517,44 @@ def _row_to_view(row: Any) -> HoldView:
     )
 
 
+async def _load_view(conn: AsyncConnection, row: Any) -> HoldView:
+    """Build the domain view including state that lives outside the `holds` row.
+
+    `lea_valid_until` is stored on the linked `lea_instructions` row, and the
+    "breach already recorded" flags come from `sop_breaches`, so SOP deadlines are
+    enforced and breached exactly once across sweeper ticks.
+    """
+    base = _row_to_view(row)
+    lea_valid_until: datetime | None = None
+    if getattr(row, "lea_instruction_id", None) is not None:
+        lea_valid_until = (
+            await conn.execute(
+                select(tables.lea_instructions.c.valid_until).where(
+                    tables.lea_instructions.c.tenant_id == row.tenant_id,
+                    tables.lea_instructions.c.id == row.lea_instruction_id,
+                )
+            )
+        ).scalar_one_or_none()
+    breach_rows = (
+        await conn.execute(
+            select(tables.sop_breaches.c.kind)
+            .where(
+                tables.sop_breaches.c.tenant_id == row.tenant_id,
+                tables.sop_breaches.c.hold_id == row.id,
+            )
+            .distinct()
+        )
+    ).all()
+    kinds = {str(r.kind) for r in breach_rows}
+    return replace(
+        base,
+        lea_valid_until=ensure_utc(lea_valid_until) if lea_valid_until is not None else None,
+        decision_breach_recorded=SopBreachKind.DECISION_LATE.value in kinds,
+        notice_breach_recorded=SopBreachKind.NOTICE_LATE.value in kinds,
+        decision_notice_breach_recorded=SopBreachKind.DECISION_NOTICE_LATE.value in kinds,
+    )
+
+
 def _view_dict(v: HoldView) -> dict[str, Any]:
     return {
         "id": v.id,
@@ -1471,6 +1580,8 @@ def _view_dict(v: HoldView) -> dict[str, Any]:
         "max_expiry_at": v.max_expiry_at,
         "lea_valid_until": v.lea_valid_until,
         "decision_breach_recorded": v.decision_breach_recorded,
+        "notice_breach_recorded": v.notice_breach_recorded,
+        "decision_notice_breach_recorded": v.decision_notice_breach_recorded,
     }
 
 
@@ -1492,10 +1603,7 @@ def _row_to_event(row: Any) -> HoldEventRecord:
 
 def _row_to_notice(row: Any, keyring: AesGcmKeyring) -> NoticeRecord:
     aad = str(row.tenant_id).encode("utf-8")
-    try:
-        body = keyring.decrypt(row.rendered_body_enc, aad=aad).decode("utf-8")
-    except CryptoTamperError:
-        body = keyring.decrypt(row.rendered_body_enc).decode("utf-8")
+    body = keyring.decrypt(row.rendered_body_enc, aad=aad).decode("utf-8")
     return NoticeRecord(
         id=row.id,
         tenant_id=row.tenant_id,

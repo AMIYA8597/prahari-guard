@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from prahari.api.schemas.bounded import EvidenceId
 from prahari.domain.enums import (
     ActorType,
     DraftKind,
@@ -40,7 +41,7 @@ class DraftClaimIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: str = Field(min_length=3, max_length=2000)
-    evidence_ids: list[str] = Field(min_length=1, max_length=50)
+    evidence_ids: list[EvidenceId] = Field(min_length=1, max_length=50)
 
 
 class DraftContentIn(BaseModel):
@@ -176,3 +177,4 @@ class AuditVerifyOut(BaseModel):
     checked_count: int
     broken_at_seq: int | None = None
     reason: str | None = None
+    next_from_seq: int | None = None

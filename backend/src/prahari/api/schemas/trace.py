@@ -6,8 +6,9 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from prahari.api.schemas.bounded import TxnRef
 from prahari.domain.enums import PaymentRail, RecommendationStatus, TraceStatus, TraceStrategy
 
 
@@ -16,9 +17,9 @@ class CreateComplaintRequest(BaseModel):
 
     complaint_ref: str = Field(min_length=3, max_length=128)
     customer_ref: str = Field(min_length=1, max_length=128)
-    reported_at: datetime
-    txn_rrns: list[str] = Field(min_length=1, max_length=50)
-    total_amount_paise: int = Field(ge=1)
+    reported_at: AwareDatetime
+    txn_rrns: list[TxnRef] = Field(min_length=1, max_length=50)
+    total_amount_paise: int = Field(ge=1, le=1_000_000_000_000)  # bigint-safe upper bound
     narrative: str | None = Field(default=None, max_length=8000)
     strategy: TraceStrategy = TraceStrategy.HAIRCUT
 

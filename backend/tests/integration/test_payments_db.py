@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import os
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from prahari.adapters.db.repositories.payments_repo import PostgresPaymentsRepository
 from prahari.adapters.db.uow import tenant_tx
@@ -18,14 +17,16 @@ from prahari.ports.payments import CreateDecisionCommand, PaymentDecisionRecord,
 
 
 @pytest.mark.integration
-async def test_t_pay_10_decision_evidence_immutable_and_rls() -> None:
-    """T-PAY-10: Updating feature_snapshot fails via DB trigger; cross-tenant read returns None."""
-    db_url = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
-    if not db_url:
-        pytest.skip("TEST_DATABASE_URL required for payment integration test")
+async def test_t_pay_10_decision_evidence_immutable_and_rls(
+    integration_db_url: str, api_engine: AsyncEngine
+) -> None:
+    """T-PAY-10: Updating feature_snapshot fails via DB trigger; cross-tenant read returns None.
 
-    engine = create_async_engine(db_url)
-    repo = PostgresPaymentsRepository(engine, cursor_signing_key=b"c" * 32)
+    The repository runs as `prahari_api` so the cross-tenant read is decided by RLS; the superuser
+    engine seeds rows and attempts the tamper (the trigger must stop even the owner).
+    """
+    engine = create_async_engine(integration_db_url)
+    repo = PostgresPaymentsRepository(api_engine, cursor_signing_key=b"c" * 32)
     tenant_a = uuid4()
     tenant_b = uuid4()
     cust_id = uuid4()

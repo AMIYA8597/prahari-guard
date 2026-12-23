@@ -130,7 +130,21 @@
 
 ## 3. Recorded Part 1 API Dependencies & Honest UI Handling
 
-The following endpoints are referenced in the master UX scope but are **not yet exposed** in Part 1 (`docs/openapi.json`). Per Milestone 0 rules, the frontend **does not invent or mock them**; each screen either uses documented endpoints or disables/flags the unbacked capability:
+These endpoints were missing from Part 1 when the UI was built, so each screen uses documented endpoints or disables the unbacked capability (no invented or mocked data).
+
+> **Status 2026-12-13 (checked against `docs/openapi.json` and `web/src`):** the API now exposes every endpoint in this table except `GET /v1/notifications` and `GET /v1/search`, and the UI uses them:
+>
+> | Endpoint | Screen | Now |
+> | --- | --- | --- |
+> | `GET /v1/dashboard/summary` | Dashboard KPI cards | Exact tenant-scoped counts (open alerts, open cases, payments under review, proposed/approved holds, quarantined evidence). Lists and charts still use bounded first-page queries; if the summary fails, cards fall back to page counts marked `+` (`lib/utils/kpi.ts`). |
+> | `GET /v1/me/tenants` | Institution switcher (`components/layout/TenantSwitcher.tsx`) | Lists the caller's memberships; manual code entry only when the list cannot be loaded. |
+> | `GET /v1/accounts` | `/dashboard/accounts` | Cursor-paginated account directory (`cases:read`), plus UUID lookup. |
+> | `GET /v1/traces` | `/dashboard/fund-tracing` | Latest 50 traces with a status filter. |
+> | `GET /v1/reports/str`, `GET /v1/reports/ncrp` | `/dashboard/reports` | Filed STR and NCRP lists (`reports:read`, `components/reports/FiledReportsCard.tsx`); refreshed after create/approve. |
+> | `GET /v1/admin/tenants` | `/dashboard/admin/institutions` | Registry from the API (`admin:users`); the hardcoded seed table was removed. |
+> | `GET /v1/alerts/{id}`, `GET /v1/investigator/cases/{id}/drafts` | Alert detail, investigator panel | Already wired. |
+>
+> The table below records how each screen coped before these endpoints existed; `GET /v1/notifications` and `GET /v1/search` still use the fallbacks described.
 
 | Missing Capability | Impacted Screen | How Handled Truthfully |
 | --- | --- | --- |

@@ -80,6 +80,7 @@ async def test_scoring_degrades_gracefully_when_feature_store_times_out() -> Non
             display_name="Bank Admin",
             active=True,
             created_at=now,
+            changed_by="test-admin",
         )
     )
     issued = await issue_api_client(
@@ -171,6 +172,7 @@ async def test_request_id_correlation_metrics_and_expired_jwt_rejection() -> Non
             display_name="Analyst",
             active=True,
             created_at=now,
+            changed_by="test-admin",
         )
     )
     app = create_app(settings)
@@ -215,7 +217,7 @@ def test_structlog_pii_redactor_strips_secrets_and_personal_data() -> None:
             {
                 "event": "test_event",
                 "authorization": "Bearer top-secret-token",
-                "full_name": "Ramesh Kumar",
+                "full_name": "Fictional Payer Alpha",
                 "note": "Contact 9876543210",
             },
         )

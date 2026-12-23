@@ -60,6 +60,9 @@ class EvidenceScanUpdate:
     reviewed_at: datetime | None
     audit_actor: EvidenceAuditActor
     audit_action: str
+    # Compare-and-set guard: when set, the update applies only if the stored status still
+    # equals this value; otherwise the repository raises ConflictError.
+    expected_status: EvidenceQuarantineStatus | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,11 +93,19 @@ class EvidenceBlobStorePort(Protocol):
 
     async def put_quarantined(self, *, tenant_id: UUID, file_id: UUID, payload: bytes) -> str: ...
 
-    async def promote_to_approved(self, *, tenant_id: UUID, file_id: UUID) -> str: ...
+    async def promote_to_approved(self, *, tenant_id: UUID, file_id: UUID) -> str:
+        """Move the blob from quarantine to the approved area.
+
+        Idempotent: if the blob is already approved (a previous attempt moved it but the
+        metadata update did not commit) it returns the approved key instead of failing.
+        """
+        ...
 
     async def read_approved(self, *, tenant_id: UUID, file_id: UUID) -> bytes: ...
 
     async def delete_quarantined(self, *, tenant_id: UUID, file_id: UUID) -> None: ...
+
+    async def delete_approved(self, *, tenant_id: UUID, file_id: UUID) -> None: ...
 
 
 class EvidenceRepository(Protocol):

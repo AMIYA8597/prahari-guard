@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DataTable } from "@/components/shared/DataTable";
 import { PrahariApiClient } from "@/lib/api/client";
+import { buildCsp, newNonce } from "@/lib/security/csp";
 import { verifySameOriginCsrf } from "@/lib/security/csrf";
 import nextConfig from "../next.config";
 
@@ -177,7 +178,35 @@ describe("Frontend & BFF Security Controls", () => {
     const hdrMap = new Map(firstRule.headers.map((h) => [h.key, h.value]));
     expect(hdrMap.get("X-Frame-Options")).toBe("DENY");
     expect(hdrMap.get("X-Content-Type-Options")).toBe("nosniff");
-    expect(hdrMap.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
-    expect(hdrMap.get("Content-Security-Policy")).toContain("object-src 'none'");
+    // CSP is per-request (src/proxy.ts), never a static header that could weaken it.
+    expect(hdrMap.has("Content-Security-Policy")).toBe(false);
+
+    const prodCsp = buildCsp({
+      nonce: "abc123",
+      isDev: false,
+      apiOrigin: "https://api.example.test",
+    });
+    const scriptSrc = prodCsp.split("; ").find((d) => d.startsWith("script-src")) ?? "";
+    expect(scriptSrc).toBe("script-src 'self' 'nonce-abc123' 'strict-dynamic'");
+    expect(scriptSrc).not.toContain("unsafe-inline");
+    expect(scriptSrc).not.toContain("unsafe-eval");
+    expect(prodCsp).toContain("frame-ancestors 'none'");
+    expect(prodCsp).toContain("object-src 'none'");
+    expect(prodCsp).toContain("connect-src 'self' https://api.example.test");
+    expect(prodCsp).not.toContain("supabase");
+    expect(newNonce()).not.toBe(newNonce());
+  });
+
+  it("proxy attaches a fresh nonce CSP to pages and to dashboard sign-in redirects", async () => {
+    const { proxy } = await import("@/proxy");
+    const page = await proxy(new NextRequest("http://localhost:3000/signin"));
+    const csp1 = page.headers.get("Content-Security-Policy") ?? "";
+    expect(csp1).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic'/);
+    const redirect = await proxy(new NextRequest("http://localhost:3000/dashboard/cases"));
+    expect(redirect.status).toBe(307);
+    expect(redirect.headers.get("location")).toContain("/signin?next=%2Fdashboard%2Fcases");
+    const csp2 = redirect.headers.get("Content-Security-Policy") ?? "";
+    expect(csp2).toContain("'strict-dynamic'");
+    expect(csp2).not.toBe(csp1);
   });
 });

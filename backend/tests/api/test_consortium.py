@@ -167,7 +167,10 @@ async def _exercise_lookup_and_clusters(
     )
     assert r_rel.status_code == 201
     assert Decimal(r_rel.json()["identifier"]["score"]) < Decimal("0.8500")
-    assert r_rel.json()["identifier"]["risk_level"] == "SUSPECT"
+    # Bank A was the only reporter; its later RELEASED_GENUINE supersedes its own earlier
+    # MULE_CONFIRMED (latest opinion per bank, P2 item 20), so the identifier is cleared.
+    assert r_rel.json()["identifier"]["risk_level"] == "CLEARED"
+    assert Decimal(r_rel.json()["identifier"]["score"]) == Decimal("0.0000")
 
 
 async def test_consortium_signal_lookup_release_and_hub_clusters_e2e_api() -> None:
@@ -331,6 +334,7 @@ async def test_postgres_consortium_repo_with_stub_engine() -> None:
             [
                 _Res([]),
                 _Res([]),  # consortium_tx
+                _Res([]),  # per-identifier advisory lock
                 _Res([]),  # insert signal
                 _Res(
                     [

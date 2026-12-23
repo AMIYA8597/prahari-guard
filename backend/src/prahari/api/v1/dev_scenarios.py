@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
+from prahari.adapters.models.yaml_loader import load_scenario_resources
 from prahari.api.security import require
 from prahari.application.scenarios.runner import run_named_scenario
 from prahari.domain.authz import Permission, Principal
@@ -28,7 +29,7 @@ async def run_scenario_endpoint(
     name: str,
     _principal: Annotated[Principal, Depends(require(Permission.DEV_SCENARIOS))],
 ) -> ScenarioRunOut:
-    out = await run_named_scenario(name)
+    out = await run_named_scenario(name, load_scenario_resources())
     return ScenarioRunOut(
         scenario=out.scenario,
         passed=out.passed,

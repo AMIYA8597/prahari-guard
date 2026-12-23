@@ -55,8 +55,8 @@ class RiskFusionService:
             candidates.append(0.95)
         if not candidates:
             return None
-        if ben.consortium_level == "CLEARED" and ben.score is not None:
-            return adjust_for_staleness(ben.score, is_stale=(ben.status == "STALE"))
+        # CLEARED only suppresses the consortium prior (handled above). A revoked or risky mobile
+        # is independent evidence and must still raise the beneficiary score.
         return max(candidates)
 
     def combine(

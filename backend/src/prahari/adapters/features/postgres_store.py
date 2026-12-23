@@ -16,11 +16,9 @@ from prahari.adapters.db.tables import (
     account_vpas,
     accounts,
     liquidity_events,
-    mobile_risk,
     mule_scores,
     payee_edges,
     payment_decisions,
-    revoked_mobiles,
     transactions,
 )
 from prahari.adapters.db.uow import tenant_tx
@@ -237,33 +235,22 @@ async def _fetch_payee_signals(
     mobile_level: str | None = None
     revoked_mobile = False
     if query.payee_net_id is not None:
+        # mobile_risk / revoked_mobiles are hub-scoped under RLS, so a tenant-scoped session
+        # cannot read them directly (it would silently see no rows and fail open). The
+        # SECURITY DEFINER lookup is the bank-facing interface for all three signals.
         c_row = (
             await conn.execute(
                 text(
-                    "SELECT risk_level FROM prahari.consortium_lookup(:net_ids) WHERE net_id = :target_net_id"
+                    "SELECT risk_level, mobile_risk_level, revoked "
+                    "FROM prahari.consortium_lookup(:net_ids) WHERE net_id = :target_net_id"
                 ),
                 {"net_ids": [query.payee_net_id], "target_net_id": query.payee_net_id},
             )
         ).first()
         if c_row is not None:
-            consortium_level = str(c_row.risk_level)
-
-        mr_row = (
-            await conn.execute(
-                select(mobile_risk.c.level, mobile_risk.c.expires_at).where(
-                    mobile_risk.c.net_id == query.payee_net_id
-                )
-            )
-        ).first()
-        if mr_row is not None and (mr_row.expires_at is None or mr_row.expires_at >= now):
-            mobile_level = str(mr_row.level)
-
-        rm_row = (
-            await conn.execute(
-                select(revoked_mobiles.c.net_id).where(revoked_mobiles.c.net_id == query.payee_net_id)
-            )
-        ).first()
-        revoked_mobile = rm_row is not None
+            consortium_level = str(c_row.risk_level) if c_row.risk_level is not None else None
+            mobile_level = str(c_row.mobile_risk_level) if c_row.mobile_risk_level is not None else None
+            revoked_mobile = bool(c_row.revoked)
 
     return {
         "first_time_payee": payee_count == 0,

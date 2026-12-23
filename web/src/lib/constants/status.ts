@@ -8,7 +8,8 @@ export type StatusDomain =
   | "trace"
   | "recommendation"
   | "draft"
-  | "report";
+  | "report"
+  | "account";
 
 export type Tone = "neutral" | "info" | "success" | "warning" | "danger";
 
@@ -72,6 +73,12 @@ const POLICY_STATUS_MAP: Record<string, StatusMeta> = {
   RETIRED: { label: "Retired", tone: "neutral" },
 };
 
+const ACCOUNT_STATUS_MAP: Record<string, StatusMeta> = {
+  ACTIVE: { label: "Active", tone: "success" },
+  DORMANT: { label: "Dormant", tone: "warning" },
+  CLOSED: { label: "Closed", tone: "neutral" },
+};
+
 const TRACE_STATUS_MAP: Record<string, StatusMeta> = {
   QUEUED: { label: "Queued", tone: "neutral" },
   RUNNING: { label: "Running", tone: "info" },
@@ -111,6 +118,7 @@ const DOMAIN_MAPS: Record<StatusDomain, Record<string, StatusMeta>> = {
   recommendation: RECOMMENDATION_STATUS_MAP,
   draft: DRAFT_STATUS_MAP,
   report: REPORT_STATUS_MAP,
+  account: ACCOUNT_STATUS_MAP,
 };
 
 export const TONE_CLASSES: Record<Tone, string> = {

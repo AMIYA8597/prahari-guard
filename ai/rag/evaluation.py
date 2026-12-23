@@ -25,7 +25,7 @@ class RagEvalResult(BaseModel):
     total_cases: int
     hit_at_k: float
     mrr: float
-    filter_compliance_rate: float
+    filter_compliance_rate: float | None
     citation_validity_rate: float
     per_case: list[dict[str, object]]
 
@@ -72,7 +72,7 @@ DEFAULT_RAG_EVAL_CASES: tuple[RagEvalCase, ...] = (
         case_id="rag_05_str_human_review_boundary",
         query=RetrievalQuery(
             query_text="requires_human_review STR_DRAFT AI investigator freeze boundary",
-            institution="FIU_IND",
+            institution="PRAHARI_COMPLIANCE",
             top_k=3,
         ),
         expected_doc_ids=["pmla-fiu-str-playbook"],
@@ -88,14 +88,25 @@ def evaluate_rag_pipeline(
     hits = 0
     rr_sum = 0.0
     filter_ok = 0
+    filter_cases = 0
     citation_ok = 0
+    indexed = store.chunks_by_id()
     details: list[dict[str, object]] = []
 
     for case in cases:
         raw = store.search(case.query)
         reranked = rerank_retrieved_chunks(case.query.query_text, raw, top_k=case.query.top_k)
         cits = build_citations(reranked)
-        cit_errs = validate_rag_citations(cits, reranked)
+        # Checked against the store's indexed chunks, not the list the citations were built from,
+        # so a citation whose id or metadata drifted from its source is actually caught.
+        cit_errs = validate_rag_citations(cits, [r for r in raw if r.chunk.chunk_id in indexed])
+        cit_errs += [
+            f"Citation {c.chunk_id!r} does not match its indexed source chunk"
+            for c in cits
+            if (src := indexed.get(c.chunk_id)) is None
+            or (c.is_draft, c.is_binding, c.authority_warning)
+            != (src.is_draft, src.is_binding, src.authority_warning)
+        ]
 
         retrieved_docs = [r.chunk.doc_id for r in reranked]
         hit = any(doc in retrieved_docs for doc in case.expected_doc_ids) if case.expected_doc_ids else True
@@ -110,9 +121,10 @@ def evaluate_rag_pipeline(
         rr_sum += rr
 
         leaked = [d for d in retrieved_docs if d in case.forbidden_doc_ids]
-        is_filter_clean = len(leaked) == 0
-        if is_filter_clean:
-            filter_ok += 1
+        if case.forbidden_doc_ids:  # only cases that declare forbidden docs measure filtering
+            filter_cases += 1
+            if not leaked:
+                filter_ok += 1
 
         draft_warn_ok = True
         if case.expect_draft_warning:
@@ -138,7 +150,7 @@ def evaluate_rag_pipeline(
         total_cases=len(cases),
         hit_at_k=round(hits / n, 4),
         mrr=round(rr_sum / n, 4),
-        filter_compliance_rate=round(filter_ok / n, 4),
+        filter_compliance_rate=round(filter_ok / filter_cases, 4) if filter_cases else None,
         citation_validity_rate=round(citation_ok / n, 4),
         per_case=details,
     )

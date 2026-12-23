@@ -475,7 +475,7 @@ async def test_postgres_holds_repo_with_stub_engine() -> None:
         closed_at=None,
         mobile_enc=b"1",
         email_enc=None,
-        account_number_enc=keyring.encrypt("998877661111"),
+        account_number_enc=keyring.encrypt("998877661111", aad=str(tid).encode("utf-8")),
         customer_id=cust_id,
         preferred_language="en",
         nodal_officer={"name": "Nodal", "email": "n@example", "phone": "1930"},
@@ -540,6 +540,7 @@ async def test_postgres_holds_repo_with_stub_engine() -> None:
             _FakeRes([]),
             _FakeRes([]),
             _FakeRes([hold_row]),
+            _FakeRes([]),  # sop_breaches lookup (_load_view)
             _FakeRes([acct_row]),
             _FakeRes([active_row]),
             _FakeRes([acct_row]),
@@ -564,6 +565,7 @@ async def test_postgres_holds_repo_with_stub_engine() -> None:
             _FakeRes([]),
             _FakeRes([]),
             _FakeRes([active_row]),
+            _FakeRes([]),  # sop_breaches lookup (_load_view)
             _FakeRes([acct_row]),
             _FakeRes([]),  # insert ncrp
             _FakeRes([]),  # insert str job
@@ -664,9 +666,20 @@ async def test_postgres_holds_repo_sweeper_and_ops_stub() -> None:
     def _eng(script: list[_Res]) -> Any:
         it = iter(script)
 
+        class _Savepoint:
+            # The sweeper wraps each hold in a savepoint; the stub has no rollback to model.
+            async def __aenter__(self) -> None:
+                return None
+
+            async def __aexit__(self, *_a: Any) -> None:
+                return None
+
         class _C:
             async def execute(self, *_a: Any, **_kw: Any) -> _Res:
                 return next(it)
+
+            def begin_nested(self) -> _Savepoint:
+                return _Savepoint()
 
         class _Tx:
             async def __aenter__(self) -> _C:
@@ -742,7 +755,7 @@ async def test_postgres_holds_repo_sweeper_and_ops_stub() -> None:
         closed_at=None,
         mobile_enc=b"1",
         email_enc=None,
-        account_number_enc=keyring.encrypt("998877661111"),
+        account_number_enc=keyring.encrypt("998877661111", aad=str(tid).encode("utf-8")),
         customer_id=cust_id,
         preferred_language="en",
         nodal_officer={"name": "Nodal", "email": "n@example", "phone": "1930"},
@@ -759,7 +772,7 @@ async def test_postgres_holds_repo_sweeper_and_ops_stub() -> None:
         template_sha256="abc",
         language="en",
         channel=NoticeChannel.IN_APP.value,
-        rendered_body_enc=keyring.encrypt("Notice body"),
+        rendered_body_enc=keyring.encrypt("Notice body", aad=str(tid).encode("utf-8")),
         due_at=now,
         sent_at=now,
         delivery_status=NoticeDeliveryStatus.SIMULATED.value,
@@ -773,6 +786,7 @@ async def test_postgres_holds_repo_sweeper_and_ops_stub() -> None:
                 _Res([]),
                 _Res([]),
                 _Res([p2_row]),
+                _Res([]),  # sop_breaches lookup (_load_view)
                 _Res([acct_row]),
                 _Res([act_row]),
                 _Res([acct_row]),
@@ -798,6 +812,7 @@ async def test_postgres_holds_repo_sweeper_and_ops_stub() -> None:
             _Res([]),
             _Res([]),
             _Res([p2_row]),
+            _Res([]),  # sop_breaches lookup (_load_view)
             _Res([rej_row]),
             _Res([]),
             _Res([]),
@@ -815,6 +830,7 @@ async def test_postgres_holds_repo_sweeper_and_ops_stub() -> None:
             _Res([]),
             _Res([]),
             _Res([act_row]),
+            _Res([]),  # sop_breaches lookup (_load_view)
             _Res([]),
             _Res([rev_row]),
             _Res([]),
@@ -841,6 +857,7 @@ async def test_postgres_holds_repo_sweeper_and_ops_stub() -> None:
             _Res([]),
             _Res([]),
             _Res([rev_row]),
+            _Res([]),  # sop_breaches lookup (_load_view)
             _Res([]),
             _Res([rel_row]),
             _Res([acct_row]),
@@ -870,7 +887,7 @@ async def test_postgres_holds_repo_sweeper_and_ops_stub() -> None:
     repo._engine = _eng([_Res([]), _Res([]), _Res([SimpleNamespace(id=cust_id)]), _Res([notice_row])])
     assert len(await repo.list_customer_notices(tenant_id=tid, customer_ref="CIF-1")) == 1
 
-    repo._engine = _eng([_Res([]), _Res([]), _Res([notice_row]), _Res([act_row]), _Res([])])
+    repo._engine = _eng([_Res([]), _Res([]), _Res([notice_row]), _Res([act_row]), _Res([]), _Res([])])
     await repo.mark_notice_delivered(tenant_id=tid, notice_id=notice_row.id, at=now)
 
     repo._engine = _eng([_Res([]), _Res([]), _Res([SimpleNamespace(case_id=uuid4())]), _Res([]), _Res([])])
@@ -886,6 +903,7 @@ async def test_postgres_holds_repo_sweeper_and_ops_stub() -> None:
             _Res([]),
             _Res([]),
             _Res([act_row]),  # due holds
+            _Res([]),  # sop_breaches lookup (_load_view)
             _Res([]),  # NOTICE_LATE breach
             _Res([]),  # update hold UNDER_REVIEW
             _Res([]),

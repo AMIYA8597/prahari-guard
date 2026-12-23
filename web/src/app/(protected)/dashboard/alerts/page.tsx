@@ -22,6 +22,7 @@ import { shortId } from "@/lib/formatters/identifiers";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions/rbac";
 import { queryKeys } from "@/lib/query/query-keys";
 import { AlertListOutSchema, AlertOutSchema, type AlertListOut, type AlertOut } from "@/types/api/contracts";
+import { apiPath } from "@/lib/api/path";
 
 export default function AlertsPage() {
   const router = useRouter();
@@ -51,7 +52,7 @@ export default function AlertsPage() {
 
   const dismissMut = useMutation({
     mutationFn: async ({ alertId, reason }: { alertId: string; reason: string }) =>
-      apiClient.post<AlertOut>(`/v1/alerts/${alertId}:dismiss`, { reason }, { schema: AlertOutSchema }),
+      apiClient.post<AlertOut>(apiPath`/v1/alerts/${alertId}:dismiss`, { reason }, { schema: AlertOutSchema }),
     onSuccess: async () => {
       setDismissTarget(null);
       setDismissError(null);

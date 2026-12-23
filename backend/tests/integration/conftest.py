@@ -18,6 +18,19 @@ DEFAULT_TEST_DATABASE_URL = (
 ALLOWED_ROLES = frozenset({"postgres", "prahari_api", "prahari_worker", "prahari_readonly"})
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport() -> Any:
+    """With PRAHARI_REQUIRE_LIVE_DB=1 (CI), a DB-gated skip is a failure, never a silent pass."""
+    outcome = yield
+    report = outcome.get_result()
+    if os.environ.get("PRAHARI_REQUIRE_LIVE_DB") != "1" or not report.skipped:
+        return
+    reason = str(report.longrepr[-1]) if isinstance(report.longrepr, tuple) else str(report.longrepr)
+    if "DATABASE_URL" in reason:
+        report.outcome = "failed"
+        report.longrepr = f"PRAHARI_REQUIRE_LIVE_DB=1 but the test skipped: {reason}"
+
+
 @pytest.fixture
 def integration_db_url() -> str:
     """Return the integration test Postgres DSN."""
@@ -73,3 +86,33 @@ def db_as(
                 await tx.rollback()
 
     return _open
+
+
+@pytest.fixture
+async def api_engine() -> AsyncIterator[AsyncEngine]:
+    """Engine for the least-privilege `prahari_api` role (what request handlers use).
+
+    Repositories under test must run through this (or `worker_engine`), never the superuser:
+    the superuser bypasses RLS, so a test through it cannot catch a tenant-isolation or grant bug.
+    """
+    url = os.environ.get("DATABASE_URL")
+    if not url or "prahari_api" not in url:
+        pytest.skip("DATABASE_URL for the prahari_api role is required")
+    engine = create_async_engine(url, pool_pre_ping=True)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+async def worker_engine() -> AsyncIterator[AsyncEngine]:
+    """Engine for the least-privilege `prahari_worker` role (sweepers, queue, outbox)."""
+    url = os.environ.get("WORKER_DATABASE_URL")
+    if not url or "prahari_worker" not in url:
+        pytest.skip("WORKER_DATABASE_URL for the prahari_worker role is required")
+    engine = create_async_engine(url, pool_pre_ping=True)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()

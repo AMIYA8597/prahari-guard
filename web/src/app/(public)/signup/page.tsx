@@ -9,7 +9,8 @@ import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { supabaseAuth } from "@/lib/auth/supabase-actions";
+import { isSupabaseConfigured } from "@/lib/supabase/client";
 
 const SignUpSchema = z.object({
   email: z.string().email("Enter a valid email address"),
@@ -32,22 +33,16 @@ export default function SignUpPage() {
     setMessage(null);
     setSubmitting(true);
     try {
-      const supabase = createSupabaseBrowserClient();
-      if (!supabase) {
+      if (!isSupabaseConfigured()) {
         setErrorMsg("Supabase Auth is not configured in this local environment.");
         return;
       }
-      const { error } = await supabase.auth.signUp({
+      await supabaseAuth({
+        action: "signup",
         email: values.email,
         password: values.password,
-        options: {
-          data: { display_name: values.displayName },
-        },
+        display_name: values.displayName || undefined,
       });
-      if (error) {
-        setErrorMsg(error.message);
-        return;
-      }
       setMessage(
         "Registration submitted. An administrator must assign your tenant role membership before accessing operational data.",
       );

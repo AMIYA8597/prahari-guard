@@ -16,6 +16,22 @@ REPO_ROOT = AI_ROOT.parent
 DEFAULT_MLRUNS_URI = (REPO_ROOT / "mlruns").as_uri()
 
 
+def portable_artifact_ref(path: str | Path) -> str:
+    """Return a machine-independent reference for an artifact path stored in manifests/reports.
+
+    Paths inside ``ai/`` become POSIX paths relative to ``AI_ROOT`` (e.g.
+    ``artifacts/models/payer-lgbm-v1.onnx``), so tracked manifests never leak a developer's
+    directory layout and resolve identically on Windows, Linux CI and in containers.
+    Paths outside ``ai/`` (e.g. a scratch training directory) stay absolute, since a bare
+    file name could not be resolved again.
+    """
+    p = Path(path).resolve()
+    root = AI_ROOT.resolve()
+    if p.is_relative_to(root):
+        return p.relative_to(root).as_posix()
+    return str(p)
+
+
 def _require_mlflow() -> Any:
     """Lazy-import optional MLflow tracking dependency so inference stays decoupled."""
     try:
@@ -27,7 +43,13 @@ def _require_mlflow() -> Any:
 
 
 def set_global_seed(seed: int = 42) -> int:
-    """Seed Python stdlib, NumPy, and PyTorch (if available) deterministically."""
+    """Seed Python stdlib, NumPy, and PyTorch (if available) deterministically.
+
+    ``PYTHONHASHSEED`` only affects interpreters started *after* it is set (worker
+    subprocesses); it cannot change string hashing in the running process. In-process
+    determinism therefore never relies on set/dict iteration order of string keys: every
+    pipeline sorts before it iterates (see ``tests/unit/test_training_integrity.py``).
+    """
     os.environ["PYTHONHASHSEED"] = str(seed)
     random.seed(seed)
     np.random.seed(seed)
@@ -37,7 +59,8 @@ def set_global_seed(seed: int = 42) -> int:
         torch.manual_seed(seed)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(seed)
-        torch.use_deterministic_algorithms(False)
+        # warn_only: a PyG op without a deterministic kernel warns instead of aborting training.
+        torch.use_deterministic_algorithms(True, warn_only=True)
     except ImportError:
         pass
     return seed
@@ -116,13 +139,9 @@ def log_mlflow_experiment(
 
 
 def get_ai_logger(name: str = "prahari.ai") -> structlog.BoundLogger:
-    """Return structured JSON-ready logger without PII."""
-    structlog.configure(
-        processors=[
-            structlog.processors.TimeStamper(fmt="iso", utc=True),
-            structlog.processors.add_log_level,
-            structlog.processors.JSONRenderer(),
-        ],
-        wrapper_class=structlog.make_filtering_bound_logger(20),
-    )
+    """Return a logger that uses whatever structlog configuration the host process installed.
+
+    Library code must never call ``structlog.configure``: the backend imports this package at
+    runtime, and reconfiguring would drop its mandatory PII-redaction processor (R13).
+    """
     return structlog.get_logger(name)  # type: ignore[no-any-return]

@@ -48,8 +48,13 @@ def train_hetero_gnn(
     seed: int = 42,
     log_mlflow: bool = False,
     tracking_uri: str | None = None,
+    early_stopping: bool = True,
 ) -> GraphTrainingResult:
-    """Train GraphSAGE or GAT strictly on train_mask, early-stop on val_mask, evaluate on test_mask."""
+    """Train GraphSAGE or GAT strictly on train_mask, early-stop on val_mask, evaluate on test_mask.
+
+    With ``early_stopping=False`` the val labels are never read and the final-epoch weights are kept.
+    The hybrid stacker uses that mode so the validation split stays untouched until variant selection.
+    """
     set_global_seed(seed)
     node_in_dims = {nt: int(data[nt].x.shape[1]) for nt in data.node_types}
     edge_types = list(data.edge_types)
@@ -95,6 +100,8 @@ def train_hetero_gnn(
         loss.backward()
         optimizer.step()
 
+        if not early_stopping:
+            continue
         model.eval()
         with torch.no_grad():
             val_probs = torch.sigmoid(model(data)[val_mask]).cpu().numpy()
@@ -105,7 +112,10 @@ def train_hetero_gnn(
                 best_state = {k: v.clone() for k, v in model.state_dict().items()}
 
     train_secs = perf_counter() - t0
-    model.load_state_dict(best_state)
+    if early_stopping:
+        model.load_state_dict(best_state)
+    else:
+        best_val_pr = float("nan")
     model.eval()
     with torch.no_grad():
         all_probs = torch.sigmoid(model(data)).cpu().numpy()
@@ -148,3 +158,10 @@ def train_hetero_gnn(
         test_probs=np.asarray(test_probs, dtype=float),
         all_probs=np.asarray(all_probs, dtype=float),
     )
+
+
+def predict_account_probs(model: nn.Module, data: HeteroData) -> np.ndarray:
+    """Score every ACCOUNT node of ``data`` (which may be a later-cutoff graph than the one trained on)."""
+    model.eval()
+    with torch.no_grad():
+        return np.asarray(torch.sigmoid(model(data)).cpu().numpy(), dtype=float)

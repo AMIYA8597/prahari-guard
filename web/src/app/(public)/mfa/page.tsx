@@ -11,7 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth/auth-context";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { sanitizeNextPath } from "@/lib/security/safe-redirect";
+import { supabaseAuth } from "@/lib/auth/supabase-actions";
 
 const MfaSchema = z.object({
   code: z.string().regex(/^\d{6}$/, "Enter the 6-digit authenticator code"),
@@ -24,8 +25,7 @@ function MfaChallengeInner() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const nextParam = searchParams.get("next");
-  const safeNext = nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "/dashboard";
+  const safeNext = sanitizeNextPath(searchParams.get("next"));
 
   const form = useForm<z.infer<typeof MfaSchema>>({
     resolver: zodResolver(MfaSchema),
@@ -36,35 +36,7 @@ function MfaChallengeInner() {
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      const supabase = createSupabaseBrowserClient();
-      if (!supabase) {
-        setErrorMsg("Supabase Auth is not configured.");
-        return;
-      }
-      const { data: factors, error: listErr } = await supabase.auth.mfa.listFactors();
-      if (listErr) {
-        setErrorMsg(listErr.message);
-        return;
-      }
-      const totp = factors.totp[0];
-      if (!totp) {
-        setErrorMsg("No verified TOTP factor is enrolled for this user.");
-        return;
-      }
-      const { data: challenge, error: chErr } = await supabase.auth.mfa.challenge({ factorId: totp.id });
-      if (chErr) {
-        setErrorMsg(chErr.message);
-        return;
-      }
-      const { error: verErr } = await supabase.auth.mfa.verify({
-        factorId: totp.id,
-        challengeId: challenge.id,
-        code,
-      });
-      if (verErr) {
-        setErrorMsg(verErr.message);
-        return;
-      }
+      await supabaseAuth({ action: "mfa_verify", code });
       await refreshSession();
       router.replace(safeNext);
     } catch (err) {

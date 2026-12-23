@@ -83,7 +83,9 @@ class PayerShapExplainer:
                     feature_name=fname,
                     attribution_value=round(float(sval), 6),
                     analyst_text=analyst_txt,
-                    customer_text=cust_txt,
+                    # Customer text describes a risk that fired; a feature that lowered the score
+                    # ("you have not paid this recipient before") must not be shown as one.
+                    customer_text=cust_txt if direction == "INCREASED_RISK" else None,
                 )
             )
             if len(reasons) >= top_k:

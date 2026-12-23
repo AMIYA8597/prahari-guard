@@ -241,6 +241,8 @@ class InvestigatorRepository(Protocol):
         """List immutable audit log rows inside `tenant_id` ordered by seq DESC."""
         ...
 
-    async def verify_audit(self, *, tenant_id: UUID | None) -> VerifyAuditResult:
+    async def verify_audit(
+        self, *, tenant_id: UUID | None, from_seq: int = 1, limit: int = 5000
+    ) -> VerifyAuditResult:
         """Walk ordered `audit_log` rows and verify the entire SHA-256 hash chain."""
         ...

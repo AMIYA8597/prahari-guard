@@ -191,3 +191,57 @@ async def test_sec010_ungrounded_llm_fails_closed_and_zero_width_evasion_blocked
         ProbabilityCalibrator.load(bad_json, expected_sha256="0" * 64)
     with pytest.raises(ValueError, match="SHA-256"):
         PayerLightGBMModel.load(bad_json)
+
+
+async def test_external_llm_receives_redacted_prompt_cut_on_line_boundary() -> None:
+    """P1 item 14: customer identifiers never leave the process in the external LLM prompt."""
+    import httpx
+
+    from ai.investigator.llm import OpenAICompatibleLLMProvider, build_outbound_prompt
+
+    md = "line one 9876543210 a@b.example\n" + "- [EV:NOTE:abc] keep\n" * 300
+    out = build_outbound_prompt(md, max_chars=200)
+    assert "9876543210" not in out
+    assert "a@b.example" not in out
+    assert len(out) <= 200
+    assert out.endswith("keep")  # never ends inside a citation line
+
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.content.decode("utf-8"))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    orig = httpx.AsyncClient
+
+    class _Client(orig):  # type: ignore[misc,valid-type]  # test transport injection
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            kwargs["transport"] = httpx.MockTransport(handler)
+            super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+
+    ev = EvidenceItem(
+        evidence_id=build_evidence_id("NOTE", "n1"),
+        kind="NOTE",
+        summary="Customer said call me on 9123456789 or mail victim@mail.example",
+        data={},
+    )
+    provider = OpenAICompatibleLLMProvider(base_url="http://llm.invalid/v1", model_name="m")
+    httpx.AsyncClient = _Client  # type: ignore[misc]
+    try:
+        await provider.synthesize_draft(
+            draft_kind=DraftKind.CASE_NARRATIVE,
+            language=Language.EN,
+            case_number="CASE-1",
+            evidence_items=[ev],
+            policy_citations=[],
+            conflicts=[],
+            gaps=[],
+            injection_flags=[],
+            blocked_actions=[],
+            question="summarise",
+        )
+    finally:
+        httpx.AsyncClient = orig  # type: ignore[misc]
+    assert len(sent) == 1
+    assert "9123456789" not in sent[0]
+    assert "victim@mail.example" not in sent[0]

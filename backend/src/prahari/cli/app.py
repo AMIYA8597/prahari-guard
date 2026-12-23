@@ -11,11 +11,18 @@ from sqlalchemy import select, text
 from prahari.adapters.crypto import build_key_provider
 from prahari.adapters.db import tables
 from prahari.adapters.db.engine import create_db_engine
+from prahari.adapters.db.key_rotation import encrypt_legacy_case_notes, rotate_pii_keys
 from prahari.adapters.db.repositories.auth_repo import PostgresAuthRepository
 from prahari.adapters.db.repositories.ingest_repo import PostgresIngestRepository
 from prahari.adapters.db.repositories.investigator_repo import PostgresInvestigatorRepository
+from prahari.adapters.db.retention import (
+    ArchiveDryRunReport,
+    retention_policy_from_settings,
+    run_archive_dry_run,
+)
 from prahari.adapters.db.uow import platform_tx
 from prahari.adapters.features.postgres_store import PostgresFeatureStore
+from prahari.adapters.models.yaml_loader import load_scenario_resources
 from prahari.application.admin_auth import IssueApiClientInput, issue_api_client
 from prahari.application.ingest.seeder import (
     SeedBankConfig,
@@ -23,9 +30,7 @@ from prahari.application.ingest.seeder import (
     seed_bank_through_ingest,
 )
 from prahari.application.ingest.service import IngestService
-from prahari.application.key_rotation import rotate_pii_keys
-from prahari.application.retention import run_archive_dry_run
-from prahari.application.scenarios.runner import SCENARIO_NAMES, run_named_scenario
+from prahari.application.scenarios.runner import SCENARIO_NAMES, replay_scenarios, run_named_scenario
 from prahari.core.clock import SystemClock
 from prahari.settings import get_settings
 from prahari.workers.bootstrap import WorkerRepoOverrides, build_worker_runtime
@@ -229,8 +234,18 @@ async def _verify_audit_async(*, tenant_code: str | None) -> tuple[bool, int, in
                     msg = f"Unknown tenant code: {tenant_code}"
                     raise typer.BadParameter(msg)
                 tenant_id = row.id
-        res = await PostgresInvestigatorRepository(engine).verify_audit(tenant_id=tenant_id)
-        return res.ok, res.checked_count, res.broken_at_seq, res.reason
+        # Verify the whole chain in bounded windows, each anchored on the previous entry.
+        inv_repo = PostgresInvestigatorRepository(
+            engine, keyring=build_key_provider(settings).get_pii_keyring()
+        )
+        checked = 0
+        from_seq = 1
+        while True:
+            res = await inv_repo.verify_audit(tenant_id=tenant_id, from_seq=from_seq, limit=5000)
+            checked += res.checked_count
+            if not res.ok or res.next_from_seq is None:
+                return res.ok, checked, res.broken_at_seq, res.reason
+            from_seq = res.next_from_seq
     finally:
         await engine.dispose()
 
@@ -258,7 +273,7 @@ def scenario_run(
     ),
 ) -> None:
     """Execute one deterministic multi-bank scenario locally."""
-    out = asyncio.run(run_named_scenario(name))
+    out = asyncio.run(run_named_scenario(name, load_scenario_resources()))
     typer.echo(f"scenario={out.scenario} passed={out.passed} metrics={out.metrics}")
     if not out.passed:
         raise typer.Exit(code=1)
@@ -266,24 +281,20 @@ def scenario_run(
 
 @app.command("replay")
 def replay_command(
-    events: int = typer.Option(20, "--events", min=1, max=5000, help="Number of synthetic events to replay"),
-    rate: float = typer.Option(50.0, "--rate", min=1.0, max=2000.0, help="Target events/second"),
+    events: int = typer.Option(20, "--events", min=1, max=5000, help="Number of scenario runs to replay"),
+    rate: float = typer.Option(50.0, "--rate", min=1.0, max=2000.0, help="Maximum runs/second"),
 ) -> None:
-    """Generate and validate deterministic synthetic replay events (dry-run load smoke)."""
-
-    async def _run() -> int:
-        interval = 1.0 / rate
-        t0 = SystemClock().now()
-        completed = 0
-        for idx in range(events):
-            _ = (idx, t0)
-            completed += 1
-            if interval > 0 and idx + 1 < events:
-                await asyncio.sleep(min(interval, 0.005))
-        return completed
-
-    count = asyncio.run(_run())
-    typer.echo(f"replayed_events={count} rate={rate:.1f}")
+    """Replay the deterministic scenarios round-robin and print measured results."""
+    out = asyncio.run(
+        replay_scenarios(events=events, rate=rate, clock=SystemClock(), resources=load_scenario_resources())
+    )
+    typer.echo(
+        f"replayed_events={out.events} passed={out.passed} failed={out.failed} "
+        f"per_scenario={out.per_scenario} elapsed_s={out.elapsed_seconds} "
+        f"achieved_rate={out.achieved_rate}"
+    )
+    if out.failed:
+        raise typer.Exit(code=1)
 
 
 @partitions_app.command("ensure")
@@ -294,7 +305,7 @@ def partitions_ensure(
 
     async def _run() -> None:
         settings = get_settings()
-        engine = create_db_engine(settings)
+        engine = create_db_engine(settings, worker=True)
         try:
             async with platform_tx(engine) as conn:
                 for parent in ("transactions", "payment_decisions"):
@@ -310,22 +321,53 @@ def partitions_ensure(
 
 
 @app.command("archive")
-def archive_command(
-    override_days: int | None = typer.Option(None, "--days", min=1, help="Override retention window"),
-) -> None:
-    """Inspect eligible non-audit records for archival (dry-run)."""
+def archive_command() -> None:
+    """Dry run of the worker retention purge: count what would be deleted now (deletes nothing)."""
 
-    async def _run() -> int:
+    async def _run() -> ArchiveDryRunReport:
         settings = get_settings()
         engine = create_db_engine(settings)
         try:
-            rep = await run_archive_dry_run(engine, now=SystemClock().now(), override_days=override_days)
-            return len(rep.categories)
+            return await run_archive_dry_run(
+                engine, now=SystemClock().now(), policy=retention_policy_from_settings(settings)
+            )
         finally:
             await engine.dispose()
 
-    cats = asyncio.run(_run())
-    typer.echo(f"archive_dry_run=true categories={cats}")
+    rep = asyncio.run(_run())
+    for cat in rep.categories:
+        typer.echo(
+            f"{cat.category} table={cat.table_name} eligible={cat.eligible_count} total={cat.total_count}"
+        )
+    typer.echo(f"archive_dry_run=true categories={len(rep.categories)}")
+
+
+@app.command("encrypt-case-notes")
+def encrypt_case_notes_command(
+    tenant: str | None = typer.Option(None, "--tenant", help="Optional tenant UUID to scope the backfill"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Count plaintext notes without changing rows"),
+) -> None:
+    """Encrypt legacy plaintext case-note bodies into body_enc (idempotent, audited; R13)."""
+
+    async def _run() -> tuple[int, int]:
+        settings = get_settings()
+        keyring = build_key_provider(settings).get_pii_keyring()
+        engine = create_db_engine(settings, worker=True)
+        try:
+            rep = await encrypt_legacy_case_notes(
+                engine,
+                keyring=keyring,
+                clock=SystemClock(),
+                tenant_id=UUID(tenant) if tenant else None,
+                dry_run=dry_run,
+            )
+            return rep.tenants_processed, rep.notes_encrypted
+        finally:
+            await engine.dispose()
+
+    tenants, count = asyncio.run(_run())
+    label = "plaintext_notes" if dry_run else "notes_encrypted"
+    typer.echo(f"dry_run={str(dry_run).lower()} tenants={tenants} {label}={count}")
 
 
 @app.command("rotate-keys")

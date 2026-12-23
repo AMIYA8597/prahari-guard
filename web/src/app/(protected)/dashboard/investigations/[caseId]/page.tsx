@@ -55,6 +55,7 @@ import {
   type HoldListOut,
   type MuleProfileOut,
 } from "@/types/api/contracts";
+import { apiPath } from "@/lib/api/path";
 
 export default function CaseDetailPage() {
   const params = useParams<{ caseId: string }>();
@@ -82,7 +83,7 @@ export default function CaseDetailPage() {
     queryKey: queryKeys.caseDetail(caseId),
     enabled: canRead,
     queryFn: () =>
-      apiClient.get<CaseDetailOut>(`/v1/cases/${caseId}`, { schema: CaseDetailOutSchema }),
+      apiClient.get<CaseDetailOut>(apiPath`/v1/cases/${caseId}`, { schema: CaseDetailOutSchema }),
   });
 
   const detail = caseQ.data;
@@ -92,7 +93,7 @@ export default function CaseDetailPage() {
     queryKey: queryKeys.muleProfile(subjectAccountId ?? "none"),
     enabled: Boolean(subjectAccountId && canRead),
     queryFn: () =>
-      apiClient.get<MuleProfileOut>(`/v1/accounts/${subjectAccountId}/mule-profile`, {
+      apiClient.get<MuleProfileOut>(apiPath`/v1/accounts/${subjectAccountId}/mule-profile`, {
         schema: MuleProfileOutSchema,
       }),
   });
@@ -101,7 +102,7 @@ export default function CaseDetailPage() {
     queryKey: queryKeys.evidenceBundle(caseId),
     enabled: canReadEvidence,
     queryFn: () =>
-      apiClient.get<EvidenceBundleOut>(`/v1/investigator/cases/${caseId}/evidence-bundle`, {
+      apiClient.get<EvidenceBundleOut>(apiPath`/v1/investigator/cases/${caseId}/evidence-bundle`, {
         schema: EvidenceBundleOutSchema,
       }),
   });
@@ -117,7 +118,7 @@ export default function CaseDetailPage() {
     queryKey: queryKeys.caseEvidence(caseId),
     enabled: canRead,
     queryFn: () =>
-      apiClient.get<EvidenceListOut>(`/v1/cases/${caseId}/evidence`, {
+      apiClient.get<EvidenceListOut>(apiPath`/v1/cases/${caseId}/evidence`, {
         schema: EvidenceListOutSchema,
       }),
   });
@@ -126,7 +127,7 @@ export default function CaseDetailPage() {
     mutationFn: async (file: File) => {
       const formData = new FormData();
       formData.append("file", file);
-      const res = await fetch(`/api/proxy/v1/cases/${caseId}/evidence`, {
+      const res = await fetch(apiPath`/api/proxy/v1/cases/${caseId}/evidence`, {
         method: "POST",
         headers: me?.tenant_code ? { "X-Prahari-Tenant": me.tenant_code } : undefined,
         body: formData,
@@ -149,7 +150,7 @@ export default function CaseDetailPage() {
   const scanVerdictMut = useMutation({
     mutationFn: ({ fileId, approved }: { fileId: string; approved: boolean }) =>
       apiClient.post<EvidenceFileOut>(
-        `/v1/admin/evidence/${fileId}:scan-result`,
+        apiPath`/v1/admin/evidence/${fileId}:scan-result`,
         {
           approved,
           reason: approved ? "Verified clean via analyst quarantine review" : "Rejected during review",
@@ -165,7 +166,7 @@ export default function CaseDetailPage() {
 
   const handleDownloadEvidence = async (evFile: EvidenceFileOut) => {
     setEvidenceError(null);
-    const res = await fetch(`/api/proxy/v1/evidence/${evFile.id}/download`, {
+    const res = await fetch(apiPath`/api/proxy/v1/evidence/${evFile.id}/download`, {
       headers: me?.tenant_code ? { "X-Prahari-Tenant": me.tenant_code } : undefined,
       credentials: "same-origin",
     });
@@ -186,7 +187,7 @@ export default function CaseDetailPage() {
   const addNoteMut = useMutation({
     mutationFn: () =>
       apiClient.post<CaseNoteOut>(
-        `/v1/cases/${caseId}/notes`,
+        apiPath`/v1/cases/${caseId}/notes`,
         { body: noteBody },
         { schema: CaseNoteOutSchema },
       ),
@@ -201,7 +202,7 @@ export default function CaseDetailPage() {
   const assignMut = useMutation({
     mutationFn: () =>
       apiClient.post<CaseOut>(
-        `/v1/cases/${caseId}:assign`,
+        apiPath`/v1/cases/${caseId}:assign`,
         {
           assignee_user_id: assigneeUuid.trim(),
           version: detail?.case.version ?? 1,
@@ -219,7 +220,7 @@ export default function CaseDetailPage() {
   const closeMut = useMutation({
     mutationFn: (reason: string) =>
       apiClient.post<CaseOut>(
-        `/v1/cases/${caseId}:close`,
+        apiPath`/v1/cases/${caseId}:close`,
         {
           status: closeStatus,
           reason,

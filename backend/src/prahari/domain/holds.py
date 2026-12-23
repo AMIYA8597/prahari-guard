@@ -74,6 +74,10 @@ class HoldView:
     max_expiry_at: datetime | None
     lea_valid_until: datetime | None
     decision_breach_recorded: bool = False
+    # Set once the matching SOP breach row exists, so a missed notice deadline is
+    # recorded exactly once and stops being re-selected as the next deadline.
+    notice_breach_recorded: bool = False
+    decision_notice_breach_recorded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +154,14 @@ def compute_effective_amount_paise(inp: HoldEligibilityInput, cfg: SopConfig) ->
     return None
 
 
+def _add_years_no_shorter(d: date, years: int) -> date:
+    """Add calendar years; 29 Feb maps to 1 Mar so statutory retention is never cut short."""
+    try:
+        return d.replace(year=d.year + years)
+    except ValueError:  # 29 Feb into a non-leap year
+        return date(d.year + years, 3, 1)
+
+
 def compute_retention_until(
     *,
     placed_at: datetime,
@@ -158,11 +170,11 @@ def compute_retention_until(
 ) -> date:
     """Compute statutory retention date per I-07 (5y from hold or 10y from closure)."""
     hold_date = date_ist(placed_at)
-    from_hold = hold_date.replace(year=hold_date.year + cfg.retention.years_from_hold)
+    from_hold = _add_years_no_shorter(hold_date, cfg.retention.years_from_hold)
     if account_closed_at is None:
         return from_hold
     close_date = date_ist(account_closed_at)
-    from_close = close_date.replace(year=close_date.year + cfg.retention.years_from_account_closure)
+    from_close = _add_years_no_shorter(close_date, cfg.retention.years_from_account_closure)
     return max(from_hold, from_close) if cfg.retention.rule == "MAX" else min(from_hold, from_close)
 
 
@@ -244,9 +256,13 @@ def compute_next_deadline(h: HoldView) -> tuple[datetime, HoldDeadlineKind] | No
         return None
 
     candidates: list[tuple[datetime, HoldDeadlineKind]] = []
-    if h.notified_at is None and h.notify_due_at is not None:
+    if h.notified_at is None and h.notify_due_at is not None and not h.notice_breach_recorded:
         candidates.append((h.notify_due_at, HoldDeadlineKind.NOTICE_DUE))
-    if h.decision_notified_at is None and h.decision_notify_due_at is not None:
+    if (
+        h.decision_notified_at is None
+        and h.decision_notify_due_at is not None
+        and not h.decision_notice_breach_recorded
+    ):
         candidates.append((h.decision_notify_due_at, HoldDeadlineKind.DECISION_NOTICE_DUE))
     candidates.extend(_state_deadlines(h))
 
@@ -318,9 +334,11 @@ def compute_explanation_intake(
     if is_late and cfg.late_explanation_policy == "REJECT":
         msg = "Explanation submitted past the 20-day SOP window"
         raise SopViolationError(msg)
+    # Only the first on-time explanation starts the decision clock. A follow-up document must
+    # not push an already-running (or already-breached) decision deadline later.
     new_dec_due = (
         h.decision_due_at
-        if is_late
+        if is_late or h.explanation_received_at is not None
         else deadline(recv_utc, cfg.decision_after_explanation_days, cfg.day_counting)
     )
     return HoldState.UNDER_REVIEW, is_late, new_dec_due

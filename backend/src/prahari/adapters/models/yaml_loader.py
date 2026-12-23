@@ -6,9 +6,10 @@ from typing import Any
 
 import yaml
 
-from prahari.adapters.config_files import resolve_config_path
+from prahari.adapters.config_files import default_sop_config, resolve_config_path
 from prahari.domain.policy import CompiledPolicy, compile_policy
 from prahari.domain.scoring import BaselineMuleModel, BaselinePayerModel
+from prahari.ports.scenarios import ScenarioResources
 
 
 def load_yaml_mapping(path_str: str) -> dict[str, Any]:
@@ -41,3 +42,14 @@ def load_default_compiled_policy(
     """Load and compile default policy YAML."""
     raw = load_yaml_mapping(path_str)
     return raw, compile_policy(raw)
+
+
+def load_scenario_resources() -> ScenarioResources:
+    """Baseline models, the default policy and the SOP config for the demo scenarios."""
+    _, policy = load_default_compiled_policy()
+    return ScenarioResources(
+        payer_model=load_baseline_payer_model(),
+        mule_model=load_baseline_mule_model(),
+        policy=policy,
+        sop=default_sop_config(),
+    )

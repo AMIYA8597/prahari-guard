@@ -94,11 +94,11 @@ if #wh > 0 then
     for i = 1, #wh, 2 do
         wmap[wh[i]] = wh[i + 1]
     end
-    if wmap["n"] ~= nil then w_n = tonumber(wmap["n"]) end
-    if wmap["mean"] ~= nil then w_mean = tonumber(wmap["mean"]) end
-    if wmap["m2"] ~= nil then w_m2 = tonumber(wmap["m2"]) end
+    if wmap["n"] ~= nil then w_n = tonumber(wmap["n"]) or cjson.null end
+    if wmap["mean"] ~= nil then w_mean = tonumber(wmap["mean"]) or cjson.null end
+    if wmap["m2"] ~= nil then w_m2 = tonumber(wmap["m2"]) or cjson.null end
     if wmap["median_daily_30d_paise"] ~= nil then
-        med_30d = tonumber(wmap["median_daily_30d_paise"])
+        med_30d = tonumber(wmap["median_daily_30d_paise"]) or cjson.null
     end
     if wmap["liquidity_last_ms"] ~= nil then
         local liq_ms = tonumber(wmap["liquidity_last_ms"])
@@ -107,10 +107,13 @@ if #wh > 0 then
         end
     end
 end
-if w_n == cjson.null then
+if w_n == nil or w_n == cjson.null then
     w_n = 0
     w_mean = 0.0
     w_m2 = 0.0
+else
+    if w_mean == nil or w_mean == cjson.null then w_mean = 0.0 end
+    if w_m2 == nil or w_m2 == cjson.null then w_m2 = 0.0 end
 end
 
 local first_time_payee = true
@@ -148,7 +151,7 @@ if payee_bidx_hex ~= "" then
     local mule = safe_decode(mule_raw)
     if mule ~= nil then
         if mule["score"] ~= nil and mule["score"] ~= cjson.null then
-            payee_local_mule_score = tonumber(mule["score"])
+            payee_local_mule_score = tonumber(mule["score"]) or cjson.null
         end
         if mule["opened_at_ms"] ~= nil and mule["opened_at_ms"] ~= cjson.null then
             local opened_ms = tonumber(mule["opened_at_ms"])

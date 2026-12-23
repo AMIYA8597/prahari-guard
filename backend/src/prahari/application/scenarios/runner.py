@@ -7,14 +7,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
-from uuid import uuid4
 
-from prahari.adapters.config_files import default_sop_config
-from prahari.adapters.models.yaml_loader import (
-    load_baseline_mule_model,
-    load_baseline_payer_model,
-    load_default_compiled_policy,
-)
+from prahari.core.clock import Clock
 from prahari.core.crypto import ConsortiumHasher
 from prahari.core.errors import NotFoundError
 from prahari.core.ids import new_id
@@ -30,7 +24,6 @@ from prahari.domain.enums import (
     HoldState,
     IdentifierType,
     PaymentRail,
-    Role,
     TraceStrategy,
 )
 from prahari.domain.features.schema import FeatureSchemaFs1, MuleFeatureVector
@@ -47,6 +40,7 @@ from prahari.domain.holds import (
 from prahari.domain.policy import evaluate_policy
 from prahari.domain.scoring import SessionSignals, fuse_payee_risk
 from prahari.domain.trace import AccountKey, DebitRecord, SeedCredit, TraceParams, run_trace
+from prahari.ports.scenarios import ScenarioResources
 
 SCENARIO_NAMES: tuple[str, ...] = ("digital_arrest", "mule_ring", "kirana_fp_guard")
 _EXPECTED_TRACE_RECOMMENDATIONS = 2
@@ -94,9 +88,9 @@ class _ScenarioLedger:
         return self._balances.get(account, 0)
 
 
-def _eval_digital_arrest_payer() -> tuple[str, list[str], list[str]]:
-    payer_model = load_baseline_payer_model()
-    _, compiled = load_default_compiled_policy()
+def _eval_digital_arrest_payer(res: ScenarioResources) -> tuple[str, list[str], list[str]]:
+    payer_model = res.payer_model
+    compiled = res.policy
     feats = FeatureSchemaFs1(
         out_count_1h=1,
         out_sum_24h_paise=48_000_000,
@@ -157,15 +151,15 @@ def _eval_digital_arrest_payer() -> tuple[str, list[str], list[str]]:
     return decision.action.value, list(decision.obligations), list(decision.reasons)
 
 
-def _run_digital_arrest_sync() -> ScenarioOutcome:
+def _run_digital_arrest_sync(res: ScenarioResources) -> ScenarioOutcome:
     t0 = datetime(2026, 12, 4, 4, 0, tzinfo=UTC)
-    action, obligations, reasons = _eval_digital_arrest_payer()
-    t_a, t_b, t_c = uuid4(), uuid4(), uuid4()
-    a = AccountKey(t_a, uuid4())
-    b = AccountKey(t_b, uuid4())
-    c = AccountKey(t_c, uuid4())
+    action, obligations, reasons = _eval_digital_arrest_payer(res)
+    t_a, t_b, t_c = new_id(), new_id(), new_id()
+    a = AccountKey(t_a, new_id())
+    b = AccountKey(t_b, new_id())
+    c = AccountKey(t_c, new_id())
     d_bc = DebitRecord(
-        txn_id=uuid4(),
+        txn_id=new_id(),
         account=b,
         at=t0 + timedelta(minutes=15),
         amount_paise=10_000_000,
@@ -184,7 +178,7 @@ def _run_digital_arrest_sync() -> ScenarioOutcome:
         params=TraceParams(now=t0 + timedelta(minutes=30)),
         ledger=ledger,
     )
-    cfg = default_sop_config()
+    cfg = res.sop
     eff_b = compute_effective_amount_paise(
         HoldEligibilityInput(
             scope=HoldScope.AMOUNT,
@@ -197,7 +191,7 @@ def _run_digital_arrest_sync() -> ScenarioOutcome:
         ),
         cfg,
     )
-    proposer, nodal = uuid4(), uuid4()
+    proposer, nodal = new_id(), new_id()
     hold_id = new_id()
     proposed_view = HoldView(
         id=hold_id,
@@ -286,13 +280,13 @@ def _run_digital_arrest_sync() -> ScenarioOutcome:
     )
 
 
-def _run_mule_ring_sync() -> ScenarioOutcome:
+def _run_mule_ring_sync(res: ScenarioResources) -> ScenarioOutcome:
     t0 = datetime(2026, 12, 4, 6, 0, tzinfo=UTC)
     hasher = ConsortiumHasher(keys={"c1": b"\x31" * 32}, active_kid="c1")
     _, nid1 = hasher.net_id(IdentifierType.VPA, "mule.ring1@prbb")
     _, nid2 = hasher.net_id(IdentifierType.VPA, "mule.ring2@prbc")
 
-    b1, b2 = uuid4(), uuid4()
+    b1, b2 = new_id(), new_id()
     agg1 = aggregate_identifier_risk([SignalSample(b1, ConsortiumSignal.MULE_CONFIRMED, None, t0)])
     agg2 = aggregate_identifier_risk([SignalSample(b2, ConsortiumSignal.MULE_CONFIRMED, None, t0)])
     _n2c, clusters = compute_clusters(
@@ -308,8 +302,8 @@ def _run_mule_ring_sync() -> ScenarioOutcome:
         existing_clusters={nid1: None, nid2: None},
         new_id_fn=new_id,
     )
-    payer_model = load_baseline_payer_model()
-    _, compiled = load_default_compiled_policy()
+    payer_model = res.payer_model
+    compiled = res.policy
     feats = FeatureSchemaFs1(first_time_payee=True, payee_consortium_level=agg1.risk_level.value)
     payer_risk = payer_model.score(
         features=feats,
@@ -365,7 +359,7 @@ def _run_mule_ring_sync() -> ScenarioOutcome:
     )
 
 
-def _run_kirana_fp_guard_sync() -> ScenarioOutcome:
+def _run_kirana_fp_guard_sync(res: ScenarioResources) -> ScenarioOutcome:
     t0 = datetime(2026, 12, 4, 8, 0, tzinfo=UTC)
     queue = InflowQueue()
     inflow_total = 0
@@ -393,7 +387,7 @@ def _run_kirana_fp_guard_sync() -> ScenarioOutcome:
         dormant_reactivated=False,
         new_device_before_burst=False,
     )
-    mule_score = load_baseline_mule_model().score(feats)
+    mule_score = res.mule_model.score(feats)
     hold_triggered = mule_score.score >= _KIRANA_HOLD_ALERT_THRESHOLD
     return ScenarioOutcome(
         scenario="kirana_fp_guard",
@@ -403,15 +397,61 @@ def _run_kirana_fp_guard_sync() -> ScenarioOutcome:
     )
 
 
-async def run_named_scenario(name: str, *, role_check: Role | None = None) -> ScenarioOutcome:
-    """Run one deterministic synthetic demo scenario by name."""
-    _ = role_check
+async def run_named_scenario(name: str, resources: ScenarioResources) -> ScenarioOutcome:
+    """Run one deterministic synthetic demo scenario by name (authorization is the caller's job)."""
     normalized = name.strip().lower()
     if normalized == "digital_arrest":
-        return await asyncio.to_thread(_run_digital_arrest_sync)
+        return await asyncio.to_thread(_run_digital_arrest_sync, resources)
     if normalized == "mule_ring":
-        return await asyncio.to_thread(_run_mule_ring_sync)
+        return await asyncio.to_thread(_run_mule_ring_sync, resources)
     if normalized == "kirana_fp_guard":
-        return await asyncio.to_thread(_run_kirana_fp_guard_sync)
+        return await asyncio.to_thread(_run_kirana_fp_guard_sync, resources)
     msg = f"Unknown scenario: {name!r}"
     raise NotFoundError(msg)
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayOutcome:
+    """Measured result of replaying the deterministic scenarios (every number is observed)."""
+
+    events: int
+    passed: int
+    failed: int
+    per_scenario: dict[str, int]
+    elapsed_seconds: float
+    achieved_rate: float
+
+
+async def replay_scenarios(
+    *, events: int, rate: float, clock: Clock, resources: ScenarioResources
+) -> ReplayOutcome:
+    """Replay ``events`` scenario runs round-robin, paced to at most ``rate`` runs/second.
+
+    Each event executes a real scenario end to end (scoring, policy, holds, trace), so the
+    counts and throughput reported are measured, not assumed.
+    """
+    if events < 1 or rate <= 0:
+        msg = "events must be >= 1 and rate > 0"
+        raise ValueError(msg)
+    interval = 1.0 / rate
+    started = clock.now()
+    passed = 0
+    per_scenario: dict[str, int] = dict.fromkeys(SCENARIO_NAMES, 0)
+    for idx in range(events):
+        name = SCENARIO_NAMES[idx % len(SCENARIO_NAMES)]
+        tick = clock.now()
+        out = await run_named_scenario(name, resources)
+        per_scenario[name] += 1
+        passed += int(out.passed)
+        spent = (clock.now() - tick).total_seconds()
+        if idx + 1 < events and spent < interval:
+            await asyncio.sleep(interval - spent)
+    elapsed = max((clock.now() - started).total_seconds(), 1e-9)
+    return ReplayOutcome(
+        events=events,
+        passed=passed,
+        failed=events - passed,
+        per_scenario=per_scenario,
+        elapsed_seconds=round(elapsed, 3),
+        achieved_rate=round(events / elapsed, 2),
+    )

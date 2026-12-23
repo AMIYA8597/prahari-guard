@@ -61,7 +61,8 @@ class InvestigationRequest(BaseModel):
         max_length=2000,
     )
     exclude_draft_regulations: bool = False
-    max_tool_steps: int = Field(default=8, ge=1, le=12)
+    # The graph plans 10 read-only tool calls; a smaller budget records a TOOL_BUDGET_EXHAUSTED gap.
+    max_tool_steps: int = Field(default=10, ge=1, le=12)
 
 
 class InvestigationDraftOutput(BaseModel):
@@ -95,19 +96,22 @@ class InvestigationDraftOutput(BaseModel):
         model_label: str = "prahari-grounded-investigator-v1",
         prompt_version: str = "inv-prompt-v1",
     ) -> CreateDraftCmd:
-        """Convert validated AI draft output into Part 1 InvestigatorService CreateDraftCmd."""
+        """Convert validated AI draft output into Part 1 InvestigatorService CreateDraftCmd.
+
+        Only claims backed by evidence from this bundle are carried over. A claim is never
+        re-pointed at unrelated evidence, and a draft that failed validation is refused.
+        """
         from prahari.domain.investigator import DraftClaim
 
+        if not self.validation_passed:
+            msg = "Refusing to submit an investigator draft that failed grounding validation"
+            raise ValueError(msg)
         valid_ev = {item.evidence_id for item in evidence_bundle.items}
         claims_out: list[DraftClaim] = []
         for cl in self.claims:
             ev_list = [eid for eid in cl.evidence_ids if eid in valid_ev]
-            if not ev_list:
-                fallback_eids = [item.evidence_id for item in evidence_bundle.items[:1]]
-                if not fallback_eids:
-                    continue
-                ev_list = fallback_eids
-            claims_out.append(DraftClaim(text=cl.statement, evidence_ids=tuple(ev_list)))
+            if ev_list:
+                claims_out.append(DraftClaim(text=cl.statement, evidence_ids=tuple(ev_list)))
 
         actor = InvestigatorActor(
             tenant_id=self.tenant_id,

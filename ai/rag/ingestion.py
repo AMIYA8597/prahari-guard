@@ -10,6 +10,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from ai.reproducibility import REPO_ROOT, sha256_bytes
+from prahari.adapters.config_files import config_dir
 
 SourceClassification = Literal[
     "FINAL_OFFICIAL_REGULATION",
@@ -108,9 +109,12 @@ def build_rag_document(
 def load_prahari_policy_corpus(repo_root: str | Path | None = None) -> list[RagDocument]:
     """Load real Prahari SOP/policy configs & curated compliance references with accurate authority tags."""
     root = Path(repo_root) if repo_root else REPO_ROOT
+    # Backend config follows the backend's own resolver (PRAHARI_CONFIG_DIR in containers, where
+    # config lives at /app/config rather than <repo>/backend/config) unless a root is given.
+    cfg_root = root / "backend" / "config" if repo_root else config_dir()
     docs: list[RagDocument] = []
 
-    sop_yaml_path = root / "backend" / "config" / "sop" / "rbi_draft_2026_09_11.yaml"
+    sop_yaml_path = cfg_root / "sop" / "rbi_draft_2026_09_11.yaml"
     if sop_yaml_path.exists():
         sop_text = sop_yaml_path.read_text(encoding="utf-8")
         sop_data = yaml.safe_load(sop_text) or {}
@@ -166,7 +170,7 @@ def load_prahari_policy_corpus(repo_root: str | Path | None = None) -> list[RagD
             )
         )
 
-    policy_yaml_path = root / "backend" / "config" / "policy" / "default_v1.yaml"
+    policy_yaml_path = cfg_root / "policy" / "default_v1.yaml"
     if policy_yaml_path.exists():
         p_text = policy_yaml_path.read_text(encoding="utf-8")
         docs.append(
@@ -222,9 +226,10 @@ def load_prahari_policy_corpus(repo_root: str | Path | None = None) -> list[RagD
                 "(`EV:<KIND>:<id>`).\n"
                 "- Unverified or unretrieved external references must never be cited.\n"
             ),
-            source_classification="OFFICIAL_GUIDANCE",
+            # Project-authored text, so it must never be presented as binding FIU guidance (R1).
+            source_classification="INTERNAL_POLICY",
             source_path="synthetic://corpus/fiu_str_governance_guidance.md",
-            institution="FIU_IND",
+            institution="PRAHARI_COMPLIANCE",
             document_status="ACTIVE",
             effective_date="2026-01-01",
             version="1.0",

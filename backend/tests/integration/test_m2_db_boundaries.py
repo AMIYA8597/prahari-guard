@@ -36,7 +36,7 @@ from prahari.ports.evidence import MalwareScannerPort, MalwareScanResult
 from prahari.ports.workers import EnqueueJobCmd
 from prahari.workers.handlers.builtin import WorkerDeps, build_default_handlers
 from prahari.workers.runner import WorkerRuntime
-from tests.conftest import make_test_settings
+from tests.conftest import make_test_keyring, make_test_settings
 
 pytestmark = pytest.mark.integration
 
@@ -127,7 +127,7 @@ async def test_m2_concurrent_audit_chain_rollback_and_pooling() -> None:
 
     settings = make_test_settings(DB_POOL_SIZE=3, DB_MAX_OVERFLOW=2)
     api_engine = create_db_engine(settings)
-    inv_repo = PostgresInvestigatorRepository(api_engine)
+    inv_repo = PostgresInvestigatorRepository(api_engine, keyring=make_test_keyring())
 
     async def _append_and_fail() -> None:
         async with tenant_tx(api_engine, t_a) as conn:
@@ -308,7 +308,7 @@ async def test_m2_outbox_retry_dedupe_and_dead_letter_postgres() -> None:
             handlers={
                 **handlers,
                 "m2.failing.job": _always_fail,
-                "audit.emit": handlers["payment.decided.audit"],
+                "audit.emit": handlers["consortium.aggregate"],  # any always-succeeding real handler
             },
             worker_id="m2-worker",
             subscribers=subs,

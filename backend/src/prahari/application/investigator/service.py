@@ -217,5 +217,7 @@ class InvestigatorService:
             limit=limit,
         )
 
-    async def verify_audit(self, *, tenant_id: UUID | None) -> VerifyAuditResult:
-        return await self.repo.verify_audit(tenant_id=tenant_id)
+    async def verify_audit(
+        self, *, tenant_id: UUID | None, from_seq: int = 1, limit: int = 5000
+    ) -> VerifyAuditResult:
+        return await self.repo.verify_audit(tenant_id=tenant_id, from_seq=from_seq, limit=limit)

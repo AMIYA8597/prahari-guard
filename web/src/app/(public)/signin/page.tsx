@@ -11,7 +11,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth/auth-context";
-import { createSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import { sanitizeNextPath } from "@/lib/security/safe-redirect";
+import { supabaseAuth } from "@/lib/auth/supabase-actions";
+import { isSupabaseConfigured } from "@/lib/supabase/client";
 
 const PasswordSignInSchema = z.object({
   email: z.string().email("Enter a valid operator email address"),
@@ -23,13 +25,6 @@ const TokenSignInSchema = z.object({
   accessToken: z.string().min(16, "Enter a valid JWT bearer token"),
   tenantCode: z.string().max(32).optional(),
 });
-
-function sanitizeNextPath(nextParam: string | null): string {
-  if (!nextParam || !nextParam.startsWith("/") || nextParam.startsWith("//")) {
-    return "/dashboard";
-  }
-  return nextParam;
-}
 
 function SignInFormInner() {
   const router = useRouter();
@@ -58,29 +53,21 @@ function SignInFormInner() {
     setServerError(null);
     setSubmitting(true);
     try {
-      const supabase = createSupabaseBrowserClient();
-      if (!supabase) {
+      if (!isSupabaseConfigured()) {
         setServerError("Supabase Auth is not configured in environment variables. Use Operator JWT sign-in.");
         return;
       }
-      const { data, error } = await supabase.auth.signInWithPassword({
+      // Server-side sign-in: the Supabase session is set as HttpOnly cookies, never exposed here.
+      const { mfa_required } = await supabaseAuth<{ ok: true; mfa_required: boolean }>({
+        action: "password",
         email: values.email,
         password: values.password,
       });
-      if (error) {
-        setServerError(error.message);
-        return;
-      }
-
-      const { data: aalData } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-      if (aalData?.nextLevel === "aal2" && aalData.currentLevel !== "aal2") {
+      if (mfa_required) {
         router.push(`/mfa?next=${encodeURIComponent(nextPath)}`);
         return;
       }
-
-      if (data.session?.access_token) {
-        await refreshSession();
-      }
+      await refreshSession();
       router.replace(nextPath);
     } catch (err) {
       setServerError(err instanceof Error ? err.message : "Sign in failed.");

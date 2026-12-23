@@ -80,6 +80,18 @@ class PaymentEventRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class CustomerNotice:
+    """A rendered, encrypted customer notice to queue with a control change (R19 via outbox)."""
+
+    template_id: str
+    template_version: str
+    template_sha256: str
+    language: str
+    body_enc: bytes
+    due_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class CreateDecisionCommand:
     """Atomic unit persisted into decisions, refs, first event, outbox, shadow_scores, and audit."""
 
@@ -91,6 +103,9 @@ class CreateDecisionCommand:
     audit_actor_type: ActorType
     audit_actor_id: str
     request_id: str | None
+    # Customer notice (e.g. PAYMENT_DELAYED) queued in the same transaction as the decision.
+    customer_id: UUID | None = None
+    customer_notice: CustomerNotice | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +167,7 @@ class KillSwitchCmd:
     customer_id: UUID
     kill_switch_on: bool
     changed_at: datetime
+    notice: CustomerNotice | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,6 +179,7 @@ class TrustedContactCmd:
     contact_mobile_bidx: bytes
     set_at: datetime
     effective_from: datetime
+    notice: CustomerNotice | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +187,7 @@ class RevokeTrustedContactCmd:
     actor: ActorContext
     customer_id: UUID
     revoked_at: datetime
+    notice: CustomerNotice | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,6 +291,10 @@ class PaymentsRepository(Protocol):
         """Lookup customer UUID by external reference inside tenant scope."""
         ...
 
+    async def get_customer_language(self, *, tenant_id: UUID, customer_id: UUID) -> str:
+        """Customer's preferred notice language (`en` when unknown)."""
+        ...
+
     async def set_kill_switch(self, cmd: KillSwitchCmd) -> None:
         """Toggle customer digital payment kill switch with audit record."""
         ...
@@ -305,12 +327,25 @@ class PaymentsRepository(Protocol):
         """Fetch specific policy version for tenant."""
         ...
 
-    async def upsert_policy(self, record: PolicyRecord) -> PolicyRecord:
-        """Create or update a DRAFT policy version."""
+    async def upsert_policy(self, record: PolicyRecord, *, actor: ActorContext, at: datetime) -> PolicyRecord:
+        """Create or update a DRAFT policy version, auditing it in the same transaction (R20)."""
         ...
 
-    async def update_policy(self, record: PolicyRecord) -> PolicyRecord:
-        """Persist updated policy status, simulation, approver, or activation timestamp."""
+    async def update_policy(
+        self,
+        record: PolicyRecord,
+        *,
+        actor: ActorContext,
+        action: str,
+        at: datetime,
+        expected: PolicyRecord | None = None,
+    ) -> PolicyRecord:
+        """Persist a policy lifecycle change and its audit entry `action` atomically (R20).
+
+        When `expected` is given the write is a compare-and-set: it applies only if the stored
+        status and approver still match `expected`, otherwise it raises `ConflictError`, so two
+        concurrent lifecycle actions cannot both succeed from the same read.
+        """
         ...
 
     async def list_recent_decision_snapshots(
@@ -326,14 +361,16 @@ class PaymentsRepository(Protocol):
         """List registered models across registry."""
         ...
 
-    async def create_model(self, model: ModelRecord) -> ModelRecord:
-        """Register new scoring model version."""
+    async def create_model(self, model: ModelRecord, *, actor: ActorContext) -> ModelRecord:
+        """Register a new scoring model version, audited in the same transaction (R20)."""
         ...
 
     async def get_model(self, model_id: UUID) -> ModelRecord | None:
         """Fetch model by ID."""
         ...
 
-    async def promote_model(self, *, model_id: UUID, promoted_at: datetime) -> ModelRecord:
+    async def promote_model(
+        self, *, model_id: UUID, promoted_at: datetime, actor: ActorContext
+    ) -> ModelRecord:
         """Promote model to CHAMPION, retiring prior CHAMPION of the same kind."""
         ...

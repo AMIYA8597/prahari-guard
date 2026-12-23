@@ -147,3 +147,20 @@ def test_hybrid_mule_pipeline_ablation_ladder(tmp_path: Path) -> None:
     }
     assert set(res.graph_benchmarks.keys()) == {"GraphSAGE", "GAT"}
     assert Path(res.best_manifest.artifact_path).exists()
+
+    # Selection uses validation only: the chosen variant maximises val PR-AUC, whatever test says.
+    best_val = max(v["val_raw_pr_auc"] for v in res.ablations.values())
+    assert res.ablations[res.best_model_name]["val_raw_pr_auc"] == best_val
+    assert res.best_manifest.training_config["selection_split"] == "val"
+    # GNN scores are stacked, not embeddings; train rows are out-of-fold; graphs end at cutoffs.
+    assert not any(c.startswith(("emb_", "gat_emb_")) for c in res.split_frames["train"].columns)
+    assert {"gnn_sage_score", "gnn_gat_score"} <= set(res.split_frames["train"].columns)
+    report = res.best_manifest.leakage_report
+    assert report is not None
+    assert res.best_manifest.leakage_checks_passed is bool(report["passed"])
+    assert report["checks"]["gnn_train_rows_out_of_fold"]["passed"]
+    assert report["checks"]["graph_edges_before_cutoff"]["passed"]
+    assert report["checks"]["entity_disjoint_splits"]["passed"]
+    # Thresholds live in calibrated-score space and calibration ECE is measured on val.
+    assert res.best_manifest.calibration is not None
+    assert res.best_manifest.calibration.evaluation_split in {"holdout:val", "calibration_out_of_fold"}

@@ -293,6 +293,7 @@ async def test_t_auth_04_05_06_07_machine_auth_scopes_and_cross_tenant_404() -> 
             tenant_id=SEED_TENANT_PRBA,
             client_id=issued_a.summary.id,
             revoked_at=clock.now(),
+            revoked_by="test-admin",
         )
         after_revoke = build_signed_headers(
             SignedRequestInput(

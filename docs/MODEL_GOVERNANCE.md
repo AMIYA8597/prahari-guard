@@ -18,7 +18,7 @@ Before any version is promoted to `APPROVED` or `DEPLOYED`:
 3. **Calibrator Paired & Verified (`kind in PAYER_APP, PAYEE_MULE`):** `CalibrationMetadata` and matching `model_version` checksum-verified calibrator file must exist.
 4. **Model Card Present (`model_card_path`):** Intended use, out-of-scope uses, fairness/slice limitations, and synthetic data caveats documented.
 5. **Named Human Approver (`approved_by`):** Non-empty reviewer identity logged in `registry_audit_log.jsonl`.
-6. **Artifact Integrity (`SHA-256`):** Pickle, ONNX binary, and calibrator files are verified via `sha256_file` before loading into `LocalPayerRiskProvider`.
+6. **Artifact Integrity (`SHA-256`):** model JSON, ONNX binary and calibrator files (no pickle anywhere) are read once, hashed and loaded from the same bytes (`sha256_bytes`, no check-then-load race); the ONNX sha256 is mandatory in the manifest.
 
 ## 3. Deployment & Atomic Rollback
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -12,11 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from prahari.adapters.config_files import default_sop_config
 from prahari.adapters.db import tables
 from prahari.adapters.db.audit import AuditWriteInput, append_audit_entry
+from prahari.adapters.db.case_note_crypto import read_note_body
 from prahari.adapters.db.uow import platform_tx, tenant_tx
-from prahari.core.errors import ForbiddenError, NotFoundError
+from prahari.core.crypto import AesGcmKeyring
+from prahari.core.errors import ConflictError, ForbiddenError, NotFoundError
 from prahari.core.ids import new_id
 from prahari.core.timeutil import ensure_utc
-from prahari.domain.audit import AuditChainRow, VerifyAuditResult, verify_audit_chain
+from prahari.domain.audit import GENESIS_PREV_HASH, AuditChainRow, VerifyAuditResult, verify_audit_chain
 from prahari.domain.enums import (
     ActorType,
     DraftKind,
@@ -56,6 +60,7 @@ async def _collect_case_items(
     tenant_id: UUID,
     case_row: Any,
     cfg: SopConfig,
+    keyring: AesGcmKeyring,
 ) -> tuple[list[EvidenceItem], int, list[str]]:
     items: list[EvidenceItem] = []
     indicators: list[str] = []
@@ -232,7 +237,7 @@ async def _collect_case_items(
                 evidence_id=build_evidence_id("NOTE", n.id),
                 kind="NOTE",
                 summary="Analyst case note",
-                data={"author_user_id": str(n.author_user_id), "body": n.body},
+                data={"author_user_id": str(n.author_user_id), "body": read_note_body(keyring, n)},
             )
         )
 
@@ -254,9 +259,11 @@ class PostgresInvestigatorRepository:
         self,
         engine: AsyncEngine,
         *,
+        keyring: AesGcmKeyring,
         sop_config: SopConfig | None = None,
     ) -> None:
         self._engine = engine
+        self._keyring = keyring
         self._cfg = sop_config or default_sop_config()
 
     async def get_evidence_bundle(
@@ -278,7 +285,7 @@ class PostgresInvestigatorRepository:
             if case_row is None:
                 return None
             items, _flagged, _ind = await _collect_case_items(
-                conn, tenant_id=tenant_id, case_row=case_row, cfg=self._cfg
+                conn, tenant_id=tenant_id, case_row=case_row, cfg=self._cfg, keyring=self._keyring
             )
             return EvidenceBundle(
                 case_id=case_id,
@@ -304,7 +311,7 @@ class PostgresInvestigatorRepository:
                 raise NotFoundError(msg)
 
             items, _flagged, _ind = await _collect_case_items(
-                conn, tenant_id=cmd.actor.tenant_id, case_row=case_row, cfg=self._cfg
+                conn, tenant_id=cmd.actor.tenant_id, case_row=case_row, cfg=self._cfg, keyring=self._keyring
             )
             validate_draft_claims(cmd.claims, [item.evidence_id for item in items])
 
@@ -388,10 +395,12 @@ class PostgresInvestigatorRepository:
         async with tenant_tx(self._engine, actor.tenant_id) as conn:
             cur = (
                 await conn.execute(
-                    select(tables.ai_drafts).where(
+                    select(tables.ai_drafts)
+                    .where(
                         tables.ai_drafts.c.tenant_id == actor.tenant_id,
                         tables.ai_drafts.c.id == draft_id,
                     )
+                    .with_for_update()
                 )
             ).first()
             if cur is None:
@@ -407,7 +416,10 @@ class PostgresInvestigatorRepository:
             upd = (
                 await conn.execute(
                     update(tables.ai_drafts)
-                    .where(tables.ai_drafts.c.id == draft_id)
+                    .where(
+                        tables.ai_drafts.c.id == draft_id,
+                        tables.ai_drafts.c.status == cur.status,
+                    )
                     .values(
                         status=next_status.value,
                         reviewed_by=actor.user_id,
@@ -416,7 +428,10 @@ class PostgresInvestigatorRepository:
                     )
                     .returning(tables.ai_drafts)
                 )
-            ).one()
+            ).first()
+            if upd is None:
+                msg = "AI draft was reviewed concurrently; reload and retry"
+                raise ConflictError(msg)
             await append_audit_entry(
                 conn,
                 AuditWriteInput(
@@ -460,7 +475,7 @@ class PostgresInvestigatorRepository:
                 raise NotFoundError(msg)
 
             items, flagged_paise, indicators = await _collect_case_items(
-                conn, tenant_id=actor.tenant_id, case_row=case_row, cfg=self._cfg
+                conn, tenant_id=actor.tenant_id, case_row=case_row, cfg=self._cfg, keyring=self._keyring
             )
             report_id = new_id()
             payload = build_str_payload(
@@ -525,10 +540,12 @@ class PostgresInvestigatorRepository:
         async with tenant_tx(self._engine, actor.tenant_id) as conn:
             cur = (
                 await conn.execute(
-                    select(tables.str_reports).where(
+                    select(tables.str_reports)
+                    .where(
                         tables.str_reports.c.tenant_id == actor.tenant_id,
                         tables.str_reports.c.id == report_id,
                     )
+                    .with_for_update()
                 )
             ).first()
             if cur is None:
@@ -542,11 +559,17 @@ class PostgresInvestigatorRepository:
             upd = (
                 await conn.execute(
                     update(tables.str_reports)
-                    .where(tables.str_reports.c.id == report_id)
+                    .where(
+                        tables.str_reports.c.id == report_id,
+                        tables.str_reports.c.status == cur.status,
+                    )
                     .values(status=next_status.value, approved_by=approver_id)
                     .returning(tables.str_reports)
                 )
-            ).one()
+            ).first()
+            if upd is None:
+                msg = "STR report was approved concurrently; reload and retry"
+                raise ConflictError(msg)
             await append_audit_entry(
                 conn,
                 AuditWriteInput(
@@ -715,7 +738,10 @@ class PostgresInvestigatorRepository:
             ).all()
             return [_row_to_audit(r) for r in rows]
 
-    async def verify_audit(self, *, tenant_id: UUID | None) -> VerifyAuditResult:
+    async def verify_audit(
+        self, *, tenant_id: UUID | None, from_seq: int = 1, limit: int = 5000
+    ) -> VerifyAuditResult:
+        """Verify at most ``limit`` chain entries starting at ``from_seq`` (bounded, resumable)."""
         ctx = tenant_tx(self._engine, tenant_id) if tenant_id is not None else platform_tx(self._engine)
         async with ctx as conn:
             cond = (
@@ -723,29 +749,54 @@ class PostgresInvestigatorRepository:
                 if tenant_id is not None
                 else tables.audit_log.c.tenant_id.is_(None)
             )
+            start_prev = GENESIS_PREV_HASH
+            if from_seq > 1:
+                anchor = (
+                    await conn.execute(
+                        select(tables.audit_log.c.hash).where(cond, tables.audit_log.c.seq == from_seq - 1)
+                    )
+                ).first()
+                if anchor is None:
+                    return VerifyAuditResult(
+                        ok=False,
+                        checked_count=0,
+                        broken_at_seq=from_seq - 1,
+                        reason=f"anchor entry seq {from_seq - 1} not found",
+                    )
+                start_prev = bytes(anchor.hash)
             rows = (
                 await conn.execute(
-                    select(tables.audit_log).where(cond).order_by(tables.audit_log.c.seq.asc())
+                    select(tables.audit_log)
+                    .where(cond, tables.audit_log.c.seq >= from_seq)
+                    .order_by(tables.audit_log.c.seq.asc())
+                    .limit(limit + 1)
                 )
             ).all()
-            chain = [
-                AuditChainRow(
-                    seq=int(r.seq),
-                    occurred_at=ensure_utc(r.occurred_at),
-                    tenant_id=r.tenant_id,
-                    actor_type=str(r.actor_type),
-                    actor_id=str(r.actor_id),
-                    action=str(r.action),
-                    entity_type=str(r.entity_type),
-                    entity_id=str(r.entity_id),
-                    request_id=r.request_id,
-                    payload=dict(r.payload or {}),
-                    prev_hash=bytes(r.prev_hash),
-                    hash=bytes(r.hash),
-                )
-                for r in rows
-            ]
-            return verify_audit_chain(chain)
+        more = len(rows) > limit
+        chain = [
+            AuditChainRow(
+                seq=int(r.seq),
+                occurred_at=ensure_utc(r.occurred_at),
+                tenant_id=r.tenant_id,
+                actor_type=str(r.actor_type),
+                actor_id=str(r.actor_id),
+                action=str(r.action),
+                entity_type=str(r.entity_type),
+                entity_id=str(r.entity_id),
+                request_id=r.request_id,
+                payload=dict(r.payload or {}),
+                prev_hash=bytes(r.prev_hash),
+                hash=bytes(r.hash),
+            )
+            for r in rows[:limit]
+        ]
+        # Hashing thousands of entries is CPU work: keep it off the event loop (R18).
+        res = await asyncio.to_thread(
+            verify_audit_chain, chain, start_seq=from_seq, start_prev_hash=start_prev
+        )
+        if res.ok and more:
+            return replace(res, next_from_seq=from_seq + limit)
+        return res
 
 
 def _row_to_draft(r: Any) -> AiDraftRecord:

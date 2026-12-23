@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
-from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -13,7 +13,7 @@ from prahari.adapters.db import tables
 from prahari.adapters.db.uow import tenant_tx
 from prahari.core.crypto import constant_time_eq
 from prahari.domain.enums import IdempotencyStatus
-from prahari.ports.auth import IdempotencyAcquireCmd, IdempotencyLookupResult
+from prahari.ports.auth import IdempotencyAcquireCmd, IdempotencyKeyRef, IdempotencyLookupResult
 
 
 class PostgresIdempotencyStore:
@@ -51,6 +51,8 @@ class PostgresIdempotencyStore:
             inserted = (await conn.execute(stmt)).first()
             if inserted is not None:
                 return IdempotencyLookupResult(outcome="ACQUIRED")
+            if await self._reclaim(conn, cmd):
+                return IdempotencyLookupResult(outcome="ACQUIRED")
 
             existing = (
                 await conn.execute(
@@ -77,22 +79,84 @@ class PostgresIdempotencyStore:
                 response_body=dict(existing.response_body or {}),
             )
 
-    async def complete(
-        self,
-        *,
-        tenant_id: UUID,
-        principal_id: str,
-        key: str,
-        response_status: int,
-        response_body: dict[str, Any],
-    ) -> None:
-        async with tenant_tx(self._engine, tenant_id) as conn:
+    @staticmethod
+    async def _reclaim(conn: Any, cmd: IdempotencyAcquireCmd) -> bool:
+        """Take over an expired key, or an IN_PROGRESS key whose request was abandoned.
+
+        The conditional UPDATE locks the row, so of two concurrent retries only one
+        wins; the loser re-evaluates the predicate against the fresh row and misses.
+        """
+        keys = tables.idempotency_keys.c
+        reclaimable = keys.expires_at <= cmd.now
+        if cmd.in_progress_stale_before is not None:
+            reclaimable = or_(
+                reclaimable,
+                and_(
+                    keys.status == IdempotencyStatus.IN_PROGRESS.value,
+                    keys.created_at < cmd.in_progress_stale_before,
+                    # Only the same request may take over an abandoned key; a different
+                    # body under the same key stays a CONFLICT even after the lease.
+                    keys.request_hash == cmd.request_hash,
+                ),
+            )
+        row = (
             await conn.execute(
                 update(tables.idempotency_keys)
                 .where(
-                    tables.idempotency_keys.c.tenant_id == tenant_id,
-                    tables.idempotency_keys.c.principal_id == principal_id,
-                    tables.idempotency_keys.c.key == key,
+                    keys.tenant_id == cmd.tenant_id,
+                    keys.principal_id == cmd.principal_id,
+                    keys.key == cmd.key,
+                    reclaimable,
+                )
+                .values(
+                    method=cmd.method,
+                    path=cmd.path,
+                    request_hash=cmd.request_hash,
+                    status=IdempotencyStatus.IN_PROGRESS.value,
+                    response_status=None,
+                    response_body=None,
+                    created_at=cmd.now,
+                    expires_at=cmd.expires_at,
+                )
+                .returning(keys.key)
+            )
+        ).first()
+        return row is not None
+
+    async def release(self, ref: IdempotencyKeyRef, *, now: datetime) -> None:
+        """Expire an IN_PROGRESS key after a failed handler (the API role has no DELETE grant).
+
+        Scoped to the caller's request hash so a stale handler cannot free a key that a
+        later retry has since reclaimed.
+        """
+        keys = tables.idempotency_keys.c
+        async with tenant_tx(self._engine, ref.tenant_id) as conn:
+            await conn.execute(
+                update(tables.idempotency_keys)
+                .where(
+                    keys.tenant_id == ref.tenant_id,
+                    keys.principal_id == ref.principal_id,
+                    keys.key == ref.key,
+                    keys.status == IdempotencyStatus.IN_PROGRESS.value,
+                    keys.request_hash == ref.request_hash,
+                )
+                .values(expires_at=now)
+            )
+
+    async def complete(
+        self, ref: IdempotencyKeyRef, *, response_status: int, response_body: dict[str, Any]
+    ) -> None:
+        keys = tables.idempotency_keys.c
+        async with tenant_tx(self._engine, ref.tenant_id) as conn:
+            await conn.execute(
+                update(tables.idempotency_keys)
+                .where(
+                    keys.tenant_id == ref.tenant_id,
+                    keys.principal_id == ref.principal_id,
+                    keys.key == ref.key,
+                    # Only the request that holds the key may record its response.
+                    keys.status == IdempotencyStatus.IN_PROGRESS.value,
+                    keys.request_hash == ref.request_hash,
                 )
                 .values(
                     status=IdempotencyStatus.COMPLETED.value,

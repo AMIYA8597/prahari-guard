@@ -39,7 +39,34 @@ class _StubRedis:
         self.last_set_kwargs: dict[str, Any] = {}
         self.script_loads = 0
         self.evals: list[tuple[str, int, tuple[Any, ...]]] = []
+        self.raw_evals: list[tuple[str, int, tuple[Any, ...]]] = []
         self.hdel_calls: list[tuple[str, tuple[str, ...]]] = []
+
+    async def eval(self, script: str, numkeys: int, *keys_and_args: Any) -> Any:
+        if self.hang_next:
+            await asyncio.sleep(1.0)
+        if self.fail_next:
+            raise RedisConnectionError("simulated redis down")
+        self.raw_evals.append((script, numkeys, keys_and_args))
+        key = str(keys_and_args[0])
+        if "EXPIRETIME" in script:
+            exat = int(keys_and_args[1])
+            cur = self.last_set_kwargs.get("exat") if self.last_set_kwargs.get("key") == key else None
+            if cur == -1:
+                return 0
+            if cur is None or exat > cur:
+                self.last_set_kwargs = {"key": key, "value": "1", "exat": exat}
+                self.kv[key] = b"1"
+                return 1
+            return 0
+        if "revoked_usr:" in key:
+            incoming = float(keys_and_args[1])
+            cur_raw = self.kv.get(key)
+            if cur_raw is None or incoming > float(cur_raw.decode("utf-8")):
+                self.kv[key] = str(incoming).encode("utf-8")
+                return 1
+            return 0
+        return 0
 
     async def script_load(self, script: str) -> bytes:
         del script
@@ -164,13 +191,25 @@ async def test_token_revocation_validation_exat_fallback_and_fail_closed() -> No
             await store.revoke_token(bad_id, 2000.0)
         assert await store.is_token_revoked(bad_id, 1000.0) is True
 
-    # Valid revocation uses EXAT (exp + 60) and survives duplicate revocation
+    # Valid revocation uses monotonic EXAT (exp + 60): extends forward, never shortens on older dup
     await store.revoke_token("jti:tok-1", 1500.0)
     assert stub.last_set_kwargs["exat"] == 1560
     await store.revoke_token("jti:tok-1", 1600.0)
     assert stub.last_set_kwargs["exat"] == 1660
+    await store.revoke_token("jti:tok-1", 1400.0)
+    assert stub.last_set_kwargs["exat"] == 1660
+    # Immortal key (EXPIRETIME == -1) must never be downgraded to a finite expiration
+    stub.last_set_kwargs = {"key": "revoked_tok:jti:tok-immortal", "value": "1", "exat": -1}
+    await store.revoke_token("jti:tok-immortal", 1800.0)
+    assert stub.last_set_kwargs["exat"] == -1
     assert await store.is_token_revoked("jti:tok-1", 1200.0) is True
     assert await store.is_token_revoked("jti:missing", 1200.0) is False
+
+    # User session revocation timestamp is monotonic (older write cannot regress cutoff)
+    uid = uuid4()
+    await store.revoke_user_sessions(uid, 2000.0)
+    await store.revoke_user_sessions(uid, 1500.0)
+    assert await store.user_revoked_before(uid) == 2000.0
 
     # Redis outage must still deny a revoked token via fallback
     stub.fail_next = True

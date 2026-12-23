@@ -20,6 +20,7 @@ from prahari.adapters.auth.token_revocation import (
 from prahari.adapters.db.repositories.auth_repo import PostgresTokenRevocationStore
 from prahari.adapters.features.redis_client import RedisPoolManager, build_redis_client
 from prahari.adapters.features.redis_store import RedisFeatureStore
+from prahari.core.clock import SystemClock
 from prahari.ports.feature_store import FeatureReadQuery, PaymentAttemptEvent, PaymentExecutedEvent
 
 
@@ -187,16 +188,16 @@ async def test_live_redis_distributed_rate_limiter() -> None:
 async def test_live_redis_jwt_revocation_and_postgres_fallback() -> None:
     """Verify Redis + Postgres token revocation parity, TTL expiration, and outage resilience."""
     url = _require_redis_url()
-    db_url = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
-    if not db_url:
-        pytest.skip("TEST_DATABASE_URL required for Postgres token revocation fallback test")
+    db_url = os.environ.get("DATABASE_URL") or ""
+    if "prahari_api" not in db_url:
+        pytest.skip("DATABASE_URL (prahari_api) required for Postgres token revocation fallback test")
 
     redis = Redis.from_url(url, decode_responses=False)
     engine = create_async_engine(db_url)
     pg_store = PostgresTokenRevocationStore(engine)
     store = ResilientTokenRevocationStore(redis, pg_store, timeout_seconds=1.0)
 
-    now_ts = datetime(2026, 12, 5, 14, 0, tzinfo=UTC).timestamp()
+    now_ts = SystemClock().now().timestamp()
     tok_id = f"jti:{uuid4()}"
     exp_tok = f"jti:{uuid4()}"
     uid = uuid4()
@@ -205,6 +206,8 @@ async def test_live_redis_jwt_revocation_and_postgres_fallback() -> None:
         assert await store.is_token_revoked(tok_id, now_ts) is False
         await store.revoke_token(tok_id, now_ts + 600)
         await store.revoke_token(tok_id, now_ts + 900)  # duplicate extends expiry cleanly
+        await store.revoke_token(tok_id, now_ts + 120)  # older duplicate must NOT shorten TTL
+        assert await redis.exists(f"revoked_tok:{tok_id}") == 1
         assert await store.is_token_revoked(tok_id, now_ts) is True
 
         # Even if Redis key is deleted/evicted, Postgres fallback preserves revocation
@@ -216,9 +219,13 @@ async def test_live_redis_jwt_revocation_and_postgres_fallback() -> None:
         assert await store.is_token_revoked(exp_tok, now_ts) is False
 
         await store.revoke_user_sessions(uid, now_ts)
+        await store.revoke_user_sessions(uid, now_ts - 300)  # out-of-order write must not regress
         before = await store.user_revoked_before(uid)
         assert before is not None
         assert before == pytest.approx(now_ts, abs=1.0)
+        raw_usr = await redis.get(f"revoked_usr:{uid}")
+        assert raw_usr is not None
+        assert float(raw_usr.decode("utf-8")) == pytest.approx(now_ts, abs=1.0)
     finally:
         await redis.aclose()
         await engine.dispose()
@@ -235,7 +242,57 @@ async def test_live_redis_pool_manager_reconnect() -> None:
         assert await reconnected.ping() is True
         store = ResilientTokenRevocationStore(reconnected, InMemoryTokenRevocationStore())
         tok = f"jti:{uuid4()}"
-        await store.revoke_token(tok, datetime(2027, 1, 1, tzinfo=UTC).timestamp())
-        assert await store.is_token_revoked(tok, datetime(2026, 12, 5, tzinfo=UTC).timestamp()) is True
+        now_ts = SystemClock().now().timestamp()
+        await store.revoke_token(tok, now_ts + 3600)
+        assert await reconnected.exists(f"revoked_tok:{tok}") == 1
+        assert await store.is_token_revoked(tok, now_ts) is True
     finally:
         await mgr.aclose()
+
+
+@pytest.mark.redis
+async def test_live_redis_rollup_and_edge_maps_stay_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Old 7-day hour buckets are trimmed and the payee edge map is capped (no unbounded growth)."""
+    from prahari.adapters.features import redis_store as redis_store_mod  # noqa: PLC0415  # monkeypatch target
+
+    url = _require_redis_url()
+    redis = build_redis_client(url, socket_timeout_seconds=1.0)
+    store = RedisFeatureStore(redis)
+    tid, payer = uuid4(), uuid4()
+    start = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    rollup_key = f"vel7:{tid}:{payer}"
+    try:
+        # Ten days of hourly attempts: only the last 7 days (+ current hour) may remain.
+        for h in range(240):
+            await store.record_payment_attempt(
+                PaymentAttemptEvent(
+                    tenant_id=tid,
+                    payer_account_id=payer,
+                    decision_id=uuid4(),
+                    amount_paise=1_000,
+                    payee_bidx=b"\x01" * 32,
+                    at=start + timedelta(hours=h),
+                    is_new_payee=False,
+                )
+            )
+        fields = await redis.hkeys(rollup_key)
+        buckets = {int(f.decode().split(":", 1)[1]) for f in fields}
+        assert len(buckets) <= 7 * 24 + 1
+        assert min(buckets) >= max(buckets) - 7 * 24
+
+        monkeypatch.setattr(redis_store_mod, "_MAX_PAYEE_EDGES_PER_PAYER", 3)
+        for i in range(5):
+            await store.record_payment_executed(
+                PaymentExecutedEvent(
+                    tenant_id=tid,
+                    payer_account_id=payer,
+                    amount_paise=10_000,
+                    payee_bidx=bytes([i]) * 32,
+                    at=start + timedelta(minutes=i),
+                )
+            )
+        edges = await redis.hkeys(f"edges:{tid}:{payer}")
+        assert sorted(e.decode() for e in edges) == sorted((bytes([i]) * 32).hex() for i in (2, 3, 4))
+    finally:
+        await redis.delete(rollup_key, f"vel:{tid}:{payer}", f"edges:{tid}:{payer}", f"welford:{tid}:{payer}")
+        await redis.aclose()

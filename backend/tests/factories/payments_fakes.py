@@ -37,6 +37,8 @@ class InMemoryPaymentsRepository:
         # (tenant_id, account_bidx) -> account tuple
         self.customers: dict[tuple[UUID, str], dict[str, Any]] = {}
         self.customers_by_id: dict[tuple[UUID, UUID], dict[str, Any]] = {}
+        # (tenant_id, customer_id, CustomerNotice) queued with control changes, as the DB repo does.
+        self.customer_notices: list[tuple[UUID, UUID, Any]] = []
         self.accounts: dict[tuple[UUID, bytes], dict[str, Any]] = {}
         self.trusted_contacts: list[dict[str, Any]] = []
         self.whitelists: dict[tuple[UUID, UUID, bytes], datetime] = {}
@@ -47,6 +49,8 @@ class InMemoryPaymentsRepository:
         self.outbox: list[dict[str, Any]] = []
         self.audit_rows: dict[UUID, list[AuditChainRow]] = {}
         self.policies: dict[tuple[UUID, str], PolicyRecord] = {}
+        # (action, entity_type, entity_id, actor_id, occurred_at) mirrors repo-written audit_log rows.
+        self.lifecycle_audit: list[tuple[str, str, str, str, datetime]] = []
         self.models: dict[UUID, ModelRecord] = {}
 
     def seed_customer_account(
@@ -202,6 +206,8 @@ class InMemoryPaymentsRepository:
                 "payload": {"decision_id": str(d.id), "action": d.action.value, "state": d.state.value},
             }
         )
+        if cmd.customer_notice is not None and cmd.customer_id is not None:
+            self.customer_notices.append((d.tenant_id, cmd.customer_id, cmd.customer_notice))
         self._append_audit(
             actor=ActorContext(
                 tenant_id=d.tenant_id,
@@ -306,6 +312,10 @@ class InMemoryPaymentsRepository:
         cust = self.customers.get((tenant_id, external_ref))
         return cust["id"] if cust else None
 
+    async def get_customer_language(self, *, tenant_id: UUID, customer_id: UUID) -> str:
+        cust = self.customers_by_id.get((tenant_id, customer_id))
+        return str(cust["preferred_language"]) if cust else "en"
+
     async def set_kill_switch(self, cmd: KillSwitchCmd) -> None:
         cust = self.customers_by_id.get((cmd.actor.tenant_id, cmd.customer_id))
         if cust is None:
@@ -319,6 +329,8 @@ class InMemoryPaymentsRepository:
             entity=("CUSTOMER", str(cmd.customer_id)),
             payload={"kill_switch_on": cmd.kill_switch_on},
         )
+        if cmd.notice is not None:
+            self.customer_notices.append((cmd.actor.tenant_id, cmd.customer_id, cmd.notice))
 
     async def upsert_trusted_contact(self, cmd: TrustedContactCmd) -> UUID:
         actor = cmd.actor
@@ -350,6 +362,8 @@ class InMemoryPaymentsRepository:
             entity=("TRUSTED_CONTACT", str(tc_id)),
             payload={"customer_id": str(cmd.customer_id)},
         )
+        if cmd.notice is not None:
+            self.customer_notices.append((actor.tenant_id, cmd.customer_id, cmd.notice))
         return tc_id
 
     async def revoke_trusted_contact(self, cmd: RevokeTrustedContactCmd) -> bool:
@@ -362,6 +376,8 @@ class InMemoryPaymentsRepository:
             ):
                 tc["revoked_at"] = cmd.revoked_at
                 changed = True
+        if changed and cmd.notice is not None:
+            self.customer_notices.append((cmd.actor.tenant_id, cmd.customer_id, cmd.notice))
         return changed
 
     async def whitelist_payee(self, cmd: WhitelistPayeeCmd) -> None:
@@ -403,11 +419,26 @@ class InMemoryPaymentsRepository:
     async def get_policy(self, *, tenant_id: UUID, version: str) -> PolicyRecord | None:
         return self.policies.get((tenant_id, version))
 
-    async def upsert_policy(self, record: PolicyRecord) -> PolicyRecord:
+    async def upsert_policy(self, record: PolicyRecord, *, actor: ActorContext, at: datetime) -> PolicyRecord:
         self.policies[(record.tenant_id, record.version)] = record
+        self.lifecycle_audit.append(("policy.draft_saved", "POLICY", record.version, actor.actor_id, at))
         return record
 
-    async def update_policy(self, record: PolicyRecord) -> PolicyRecord:
+    async def update_policy(
+        self,
+        record: PolicyRecord,
+        *,
+        actor: ActorContext,
+        action: str,
+        at: datetime,
+        expected: PolicyRecord | None = None,
+    ) -> PolicyRecord:
+        if expected is not None:
+            cur = self.policies.get((record.tenant_id, record.version))
+            if cur is None or cur.status is not expected.status or cur.approved_by != expected.approved_by:
+                msg = f"Policy {record.version} changed concurrently; reload and retry"
+                raise ConflictError(msg)
+        self.lifecycle_audit.append((action, "POLICY", record.version, actor.actor_id, at))
         if record.status is PolicyStatus.ACTIVE:
             for (tid, ver), existing in list(self.policies.items()):
                 if (
@@ -438,14 +469,20 @@ class InMemoryPaymentsRepository:
     async def list_models(self) -> list[ModelRecord]:
         return list(self.models.values())
 
-    async def create_model(self, model: ModelRecord) -> ModelRecord:
+    async def create_model(self, model: ModelRecord, *, actor: ActorContext) -> ModelRecord:
         self.models[model.id] = model
+        self.lifecycle_audit.append(
+            ("model.registered", "MODEL", str(model.id), actor.actor_id, model.created_at)
+        )
         return model
 
     async def get_model(self, model_id: UUID) -> ModelRecord | None:
         return self.models.get(model_id)
 
-    async def promote_model(self, *, model_id: UUID, promoted_at: datetime) -> ModelRecord:
+    async def promote_model(
+        self, *, model_id: UUID, promoted_at: datetime, actor: ActorContext
+    ) -> ModelRecord:
+        self.lifecycle_audit.append(("model.promoted", "MODEL", str(model_id), actor.actor_id, promoted_at))
         target = self.models.get(model_id)
         if target is None:
             raise NotFoundError("Model not found")

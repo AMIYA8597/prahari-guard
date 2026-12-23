@@ -75,6 +75,12 @@ _ROTATABLE_TABLES: tuple[_EncryptedTableSpec, ...] = (
         use_tenant_aad=True,
     ),
     _EncryptedTableSpec(
+        tables.case_notes,
+        "id",
+        ("body_enc",),
+        use_tenant_aad=True,
+    ),
+    _EncryptedTableSpec(
         tables.api_clients,
         "id",
         ("signing_secret_enc",),
@@ -171,4 +177,91 @@ async def rotate_pii_keys(
                     ),
                 )
         report.tenants_processed += 1
+    return report
+
+
+_NOTE_BACKFILL_BATCH = 500
+
+
+@dataclass(slots=True)
+class CaseNoteBackfillReport:
+    """Result of moving legacy plaintext case notes into encrypted ``body_enc`` (R13)."""
+
+    dry_run: bool
+    tenants_processed: int = 0
+    notes_encrypted: int = 0
+    by_tenant: dict[str, int] = field(default_factory=dict)
+
+
+async def encrypt_legacy_case_notes(
+    engine: AsyncEngine,
+    *,
+    keyring: AesGcmKeyring,
+    clock: Clock,
+    tenant_id: UUID | None = None,
+    dry_run: bool = False,
+) -> CaseNoteBackfillReport:
+    """Encrypt every case note still stored as plaintext and clear the plaintext column.
+
+    Idempotent: only rows with ``body_enc IS NULL`` are touched, so re-running after a crash
+    or on an already-migrated database is a no-op. Each row is verified by decrypting the
+    new ciphertext before the plaintext is cleared. Per tenant, one audit entry records the
+    count (never the note text).
+    """
+    report = CaseNoteBackfillReport(dry_run=dry_run)
+    async with platform_tx(engine) as pconn:
+        stmt = select(tables.tenants.c.id)
+        if tenant_id is not None:
+            stmt = stmt.where(tables.tenants.c.id == tenant_id)
+        target_tenants = [row.id for row in (await pconn.execute(stmt)).fetchall()]
+
+    notes = tables.case_notes
+    for tid in target_tenants:
+        aad = str(tid).encode("utf-8")
+        encrypted = 0
+        async with tenant_tx(engine, tid) as conn:
+            while True:
+                rows = (
+                    await conn.execute(
+                        select(notes.c.id, notes.c.body)
+                        .where(notes.c.tenant_id == tid, notes.c.body_enc.is_(None))
+                        .order_by(notes.c.id)
+                        .limit(_NOTE_BACKFILL_BATCH)
+                    )
+                ).fetchall()
+                if not rows:
+                    break
+                if dry_run:
+                    encrypted += len(rows)
+                    break
+                for row in rows:
+                    blob = keyring.encrypt(str(row.body), aad=aad)
+                    if keyring.decrypt_text(blob, aad=aad) != str(row.body):
+                        msg = f"Round-trip check failed for case note {row.id}"
+                        raise RuntimeError(msg)
+                    await conn.execute(
+                        update(notes)
+                        .where(notes.c.tenant_id == tid, notes.c.id == row.id, notes.c.body_enc.is_(None))
+                        .values(body_enc=blob, body=None)
+                    )
+                encrypted += len(rows)
+            if encrypted and not dry_run:
+                await append_audit_entry(
+                    conn,
+                    AuditWriteInput(
+                        tenant_id=tid,
+                        occurred_at=clock.now(),
+                        actor_type=ActorType.SYSTEM,
+                        actor_id="cli:encrypt-case-notes",
+                        action="crypto.case_notes_encrypted",
+                        entity_type="tenant",
+                        entity_id=str(tid),
+                        request_id=None,
+                        payload={"notes_encrypted": encrypted, "kid": keyring.active_kid},
+                    ),
+                )
+        report.tenants_processed += 1
+        report.notes_encrypted += encrypted
+        if encrypted:
+            report.by_tenant[str(tid)] = encrypted
     return report

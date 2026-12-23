@@ -24,8 +24,8 @@
 
 ## Phase B4 — Ingestion APIs
 - Customers, accounts, VPAs, and transactions normalise identifiers via domain-consistent canonicalization and store only AES-256-GCM ciphertexts (`keyring`) plus keyed HMAC-SHA256 blind indexes (`BlindIndexer`) — plaintext PII never touches Postgres columns or structured logs.
-- Liquidity events (`balance_delta`) apply row-level pessimistic locking (`SELECT ... FOR UPDATE`), advance `accounts.current_balance_paise` strictly via integer paise arithmetic, and emit non-blocking `mule.features.update` outbox jobs.
-- Batch transaction ingestion deduplicates idempotently on `(tenant_id, ext_txn_id)` with `ON CONFLICT DO NOTHING` semantics, enforcing declared limits (`max 500`) and writing corresponding audit trail rows cleanly inside `tenant_tx`.
+- Liquidity events (`balance_delta`) apply row-level pessimistic locking (`SELECT ... FOR UPDATE`), advance `accounts.balance_paise` strictly via integer paise arithmetic, and emit non-blocking `mule.features.update` outbox jobs.
+- Batch transaction ingestion deduplicates idempotently on `txn_ref` through the `transaction_refs` table with `ON CONFLICT DO NOTHING` semantics, enforcing declared limits (`max 1000` per batch) and writing corresponding audit trail rows cleanly inside `tenant_tx`.
 
 ## Phase B5 — Online feature store
 - `features_v1.lua` evaluates payer 1h/24h zset velocity, 168-hour UTC bucket 7d rollups, Welford log-amount baseline, payee edge whitelist cooling, local mule score, consortium cache, and mobile risk in one Redis round trip (`EVALSHA` with automatic `NOSCRIPT` reload), returning JSON `null` for any missing field in `FeatureSchemaFs1` (`fs-1`).

@@ -79,6 +79,17 @@ class UpsertMembershipCmd:
     display_name: str
     active: bool
     created_at: datetime
+    changed_by: str  # principal id of the admin making the change (audited)
+
+
+@dataclass(frozen=True)
+class IdempotencyKeyRef:
+    """Identifies one held idempotency key: the owner must present the same request hash."""
+
+    tenant_id: UUID
+    principal_id: str
+    key: str
+    request_hash: bytes
 
 
 @dataclass(frozen=True)
@@ -91,6 +102,9 @@ class IdempotencyAcquireCmd:
     request_hash: bytes
     now: datetime
     expires_at: datetime
+    # An IN_PROGRESS key created before this instant belongs to a request that crashed
+    # or timed out; it may be taken over so legitimate retries are not blocked forever.
+    in_progress_stale_before: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -125,6 +139,7 @@ class AuthRepository(Protocol):
         tenant_id: UUID,
         client_id: UUID,
         revoked_at: datetime,
+        revoked_by: str,
     ) -> ApiClientSummary | None: ...
 
     async def list_memberships(self, tenant_id: UUID) -> list[tuple[UUID, Role, str, bool]]: ...
@@ -160,14 +175,12 @@ class IdempotencyStore(Protocol):
     async def acquire(self, cmd: IdempotencyAcquireCmd) -> IdempotencyLookupResult: ...
 
     async def complete(
-        self,
-        *,
-        tenant_id: UUID,
-        principal_id: str,
-        key: str,
-        response_status: int,
-        response_body: dict[str, object],
+        self, ref: IdempotencyKeyRef, *, response_status: int, response_body: dict[str, object]
     ) -> None: ...
+
+    async def release(self, ref: IdempotencyKeyRef, *, now: datetime) -> None:
+        """Give up an IN_PROGRESS key after the handler failed so the client can retry."""
+        ...
 
 
 class TokenRevocationStore(Protocol):

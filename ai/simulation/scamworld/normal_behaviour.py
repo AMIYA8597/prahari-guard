@@ -27,6 +27,7 @@ class SyntheticAccount:
     primary_mobile_id: str
     known_payees: list[str]
     is_dormant_candidate: bool = False
+    reactivation_day: int | None = None
     is_mule_account: bool = False
     mule_typology: str = "NONE"
     is_hard_negative: bool = False
@@ -88,6 +89,51 @@ def build_synthetic_accounts(
     return accounts
 
 
+MULE_BACKGROUND_RATE = 0.5
+"""Everyday-activity rate of non-dormant mule accounts relative to their persona."""
+DORMANT_LEGIT_FRACTION = 0.03
+"""Share of accounts that are legitimately dormant and reactivate inside the window."""
+PRE_WINDOW_DAYS = 60
+"""Days of light history generated before ``start_ts`` for every non-dormant account."""
+
+
+def _plain_txn(
+    *,
+    ts: datetime,
+    payer: SyntheticAccount,
+    payee: SyntheticAccount,
+    amount_paise: int,
+    scenario: str,
+    label: str,
+    new_device: bool = False,
+) -> dict[str, Any]:
+    """An ordinary mobile UPI/IMPS transfer with no scam-session signals."""
+    return {
+        "event_ts": ts,
+        "payer_account_ref": payer.account_ref,
+        "payee_account_ref": payee.account_ref,
+        "payer_institution": payer.institution,
+        "payee_institution": payee.institution,
+        "amount_paise": amount_paise,
+        "currency": "INR",
+        "rail": "UPI" if amount_paise < 10_000_000 else "IMPS",
+        "channel": "MOBILE_APP",
+        "device_id": payer.primary_device_id,
+        "mobile_id": payer.primary_mobile_id,
+        "liquidity_event_72h": False,
+        "session_on_active_call": False,
+        "session_call_duration_seconds": 0,
+        "session_screen_share_active": False,
+        "session_remote_access_app": False,
+        "session_new_device": new_device,
+        "trusted_contact_active": False,
+        "unusual_contact_context": False,
+        "scenario_tag": scenario,
+        "ground_truth_label": label,
+        "is_hard_negative": label == "HARD_NEGATIVE",
+    }
+
+
 def _ist_to_utc(day_start_utc: datetime, hour_ist: float) -> datetime:
     # IST = UTC + 5h30m
     ist_dt = day_start_utc + timedelta(hours=hour_ist) - timedelta(hours=5, minutes=30)
@@ -111,17 +157,65 @@ def generate_normal_and_hard_negative_txns(
 
     txns: list[dict[str, Any]] = []
 
-    # 1. Daily normal activity per persona (merchant payments, utilities, family support, salary)
+    # 0a. Legitimate dormant accounts that reactivate inside the window (hard negatives that share
+    #     the dormant-reactivated signal with DORMANT_REACTIVATED mules: returning NRIs, pension
+    #     arrears, refunds). They are silent before their reactivation day, then behave normally.
+    dormant_pool = [
+        a for a in individuals if not a.is_mule_account and not a.is_hard_negative and not a.verified_merchant
+    ]
+    n_dormant_legit = min(len(dormant_pool), max(3, int(len(accounts) * DORMANT_LEGIT_FRACTION)))
+    for idx in rng.choice(len(dormant_pool), size=n_dormant_legit, replace=False):
+        d = dormant_pool[int(idx)]
+        d.is_dormant_candidate = True
+        d.is_hard_negative = True
+        d.account_age_days = max(d.account_age_days, int(rng.integers(180, 1500)))
+        d.opened_at = start_ts - timedelta(days=d.account_age_days)
+        d.reactivation_day = int(rng.integers(2, max(3, num_days - 2)))
+    awake = [a for a in accounts if not a.is_dormant_candidate]
+
+    def _active_on(acct: SyntheticAccount, day: int) -> bool:
+        if not acct.is_dormant_candidate:
+            return True
+        return acct.reactivation_day is not None and day >= acct.reactivation_day
+
+    # 0b. Light pre-window history (60 days before start) for every non-dormant account, so that
+    #     "no activity in the last 90 days" is a property of genuinely dormant accounts only.
+    for acct in accounts:
+        if acct.is_dormant_candidate:
+            continue
+        for _ in range(int(rng.integers(1, 4))):
+            ts = start_ts - timedelta(
+                days=int(rng.integers(1, PRE_WINDOW_DAYS)), hours=int(rng.integers(3, 17))
+            )
+            payee = awake[int(rng.integers(0, len(awake)))]
+            if payee.account_ref == acct.account_ref:
+                continue
+            txns.append(
+                _plain_txn(
+                    ts=ts,
+                    payer=acct,
+                    payee=payee,
+                    amount_paise=int(
+                        max(500, rng.lognormal(np.log(PERSONA_SPECS[acct.persona].median_txn_paise), 0.6))
+                    ),
+                    scenario="pre_window_history",
+                    label="LEGITIMATE",
+                )
+            )
+
+    # 1. Daily normal activity per persona (merchant payments, utilities, family support, salary).
+    #    Mules keep a (reduced) everyday footprint too: real mule accounts are often lived-in.
     for day in range(num_days):
         day_ts = start_ts + timedelta(days=day)
         is_salary_day = day % 30 in (0, 1, 28, 29)
         is_festival_window = day % 30 in (14, 15, 16)
 
         for acct in accounts:
-            if acct.is_mule_account:
+            if not _active_on(acct, day):
                 continue
             spec = PERSONA_SPECS[acct.persona]
-            rate = spec.daily_txn_rate * (1.25 if is_festival_window else 1.0)
+            mule_mult = MULE_BACKGROUND_RATE if acct.is_mule_account else 1.0
+            rate = spec.daily_txn_rate * (1.25 if is_festival_window else 1.0) * mule_mult
             n_txns = int(rng.poisson(rate * 0.45))
             for _ in range(n_txns):
                 hour_ist = float(
@@ -130,11 +224,13 @@ def generate_normal_and_hard_negative_txns(
                 ts = _ist_to_utc(day_ts, hour_ist) + timedelta(minutes=int(rng.integers(0, 60)))
                 is_new = bool(rng.random() < spec.new_payee_prob)
                 if is_new or not acct.known_payees:
-                    payee = accounts[int(rng.integers(0, len(accounts)))]
+                    payee = awake[int(rng.integers(0, len(awake)))]
                     while payee.account_ref == acct.account_ref:
-                        payee = accounts[int(rng.integers(0, len(accounts)))]
+                        payee = awake[int(rng.integers(0, len(awake)))]
                 else:
                     payee = acct_map[str(rng.choice(acct.known_payees))]
+                    if not _active_on(payee, day):
+                        continue
 
                 amt = int(max(500, rng.lognormal(np.log(spec.median_txn_paise), 0.75)))
                 scenario = "festival_spending" if is_festival_window and rng.random() < 0.25 else "normal_p2p"
@@ -203,6 +299,46 @@ def generate_normal_and_hard_negative_txns(
                         "ground_truth_label": "LEGITIMATE",
                         "is_hard_negative": False,
                     }
+                )
+
+    # 1b. Dormant-legit reactivation: a few credits on the reactivation day (often a new phone),
+    #     then a slow, partial spend-down — unlike a mule burst, most of the money stays.
+    for d in accounts:
+        if not (d.is_dormant_candidate and not d.is_mule_account and d.reactivation_day is not None):
+            continue
+        day_ts = start_ts + timedelta(days=d.reactivation_day)
+        new_phone = bool(rng.random() < 0.5)
+        senders = [awake[int(i)] for i in rng.choice(len(awake), size=int(rng.integers(1, 4)), replace=False)]
+        total_in = 0
+        for k, s in enumerate(senders):
+            if s.account_ref == d.account_ref:
+                continue
+            amt = int(rng.integers(500_000, 6_000_000))
+            total_in += amt
+            txns.append(
+                _plain_txn(
+                    ts=_ist_to_utc(day_ts, float(rng.uniform(10.0, 13.0))) + timedelta(minutes=17 * k),
+                    payer=s,
+                    payee=d,
+                    amount_paise=amt,
+                    scenario="dormant_legit_reactivation_credit",
+                    label="HARD_NEGATIVE",
+                )
+            )
+        if total_in > 0:
+            spend_day = min(num_days - 1, d.reactivation_day + int(rng.integers(1, 4)))
+            payee = awake[int(rng.integers(0, len(awake)))]
+            if payee.account_ref != d.account_ref:
+                txns.append(
+                    _plain_txn(
+                        ts=_ist_to_utc(start_ts + timedelta(days=spend_day), float(rng.uniform(11.0, 20.0))),
+                        payer=d,
+                        payee=payee,
+                        amount_paise=int(total_in * rng.uniform(0.15, 0.45)),
+                        scenario="dormant_legit_reactivation_spend",
+                        label="HARD_NEGATIVE",
+                        new_device=new_phone,
+                    )
                 )
 
     # 2. Hard negatives: Kirana merchant fan-in + business settlements + high-value legitimate purchases

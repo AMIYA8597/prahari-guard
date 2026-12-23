@@ -5,21 +5,21 @@
   "kind": "PAYER_APP",
   "dataset_version": "scamworld-payer-s42",
   "feature_schema_version": "fs-2",
-  "training_code_commit": "8183045",
+  "training_code_commit": "42471b3",
   "training_config": {
     "objective": "binary",
     "metric": "average_precision",
     "n_estimators": 300,
-    "learning_rate": 0.05,
-    "num_leaves": 31,
-    "max_depth": 6,
-    "min_child_samples": 25,
+    "learning_rate": 0.04,
+    "num_leaves": 15,
+    "max_depth": 4,
+    "min_child_samples": 20,
     "subsample": 0.85,
     "colsample_bytree": 0.85,
     "reg_alpha": 0.5,
     "reg_lambda": 1.0,
     "is_unbalance": false,
-    "scale_pos_weight": 69.4043,
+    "scale_pos_weight": 67.1535,
     "early_stopping_rounds": 30,
     "random_state": 42,
     "n_jobs": 4,
@@ -34,97 +34,124 @@
       "session_remote_access_app"
     ],
     "cal_comparison": {
-      "uncalibrated": {
-        "brier": 0.00936723626759338,
-        "ece": 0.009054286378095064
+      "uncalibrated_cal": {
+        "brier": 0.012706011675831397,
+        "ece": 0.01796612594337726
       },
-      "isotonic": {
-        "brier": 0.005832936546446033,
-        "ece": 2.5415350291736357e-18
+      "uncalibrated_val": {
+        "brier": 0.012245021049344296,
+        "ece": 0.02383957319491803
       },
-      "sigmoid": {
-        "brier": 0.006673245137347337,
-        "ece": 0.004278530162087685
+      "isotonic_oof": {
+        "brier": 0.006659321981780904,
+        "ece": 0.0031959615592386964
+      },
+      "sigmoid_oof": {
+        "brier": 0.006321935845475878,
+        "ece": 0.004242758808404763
+      },
+      "sigmoid_val": {
+        "brier": 0.0034089693805856272,
+        "ece": 0.007400993644177761
       }
     }
   },
   "random_seed": 42,
-  "training_timestamp": "2026-12-05T05:40:29.459356Z",
-  "train_period": "2026-11-01T00:36:00+00:00..2026-11-17T09:06:19.997569+00:00",
-  "val_period": "2026-11-17T09:06:33.695351+00:00..2026-11-21T10:23:05.530284+00:00",
-  "test_period": "2026-11-24T07:35:04.521998+00:00..2026-11-28T18:40:00+00:00",
+  "training_timestamp": "2026-12-13T14:20:18.802957Z",
+  "train_period": "2026-09-02T08:00:00+00:00..2026-11-17T05:26:15.585255+00:00",
+  "val_period": "2026-11-17T05:26:34.034372+00:00..2026-11-21T07:47:37.021067+00:00",
+  "test_period": "2026-11-24T05:26:48.117988+00:00..2026-11-28T18:28:00+00:00",
   "metrics": {
-    "n_samples": 3309.0,
-    "n_positives": 26.0,
-    "positive_rate": 0.007857358718646117,
-    "threshold": 0.99,
-    "pr_auc": 0.9849906481670407,
-    "roc_auc": 0.9999238501370697,
-    "precision": 1.0,
-    "recall": 0.6538461538461539,
-    "f1": 0.7906976744186046,
-    "brier_score": 0.0006817723637776843,
-    "ece": 0.002029656322538909,
-    "fp_per_1k_legit": 0.0,
-    "customer_friction_rate": 0.0,
-    "recall_at_0_5pct_budget": 0.6538461538461539,
-    "recall_at_1pct_budget": 1.0,
-    "recall_at_2pct_budget": 1.0,
-    "recall_at_5pct_budget": 1.0,
-    "recall_at_1pct_fpr": 1.0,
-    "precision_at_25": 0.96,
-    "precision_at_50": 0.52,
+    "n_samples": 3442.0,
+    "n_positives": 27.0,
+    "positive_rate": 0.007844276583381755,
+    "threshold": 0.47050823788632595,
+    "pr_auc": 0.743798161227826,
+    "roc_auc": 0.9900873054606584,
+    "precision": 0.85,
+    "recall": 0.6296296296296297,
+    "f1": 0.723404255319149,
+    "brier_score": 0.003281470691350601,
+    "ece": 0.0026310099042331663,
+    "fp_per_1k_legit": 0.8784773060029283,
+    "customer_friction_rate": 0.0008784773060029283,
+    "recall_at_0_5pct_budget": 0.5925925925925926,
+    "recall_at_1pct_budget": 0.6666666666666666,
+    "recall_at_2pct_budget": 0.8148148148148148,
+    "recall_at_5pct_budget": 0.8888888888888888,
+    "recall_at_1pct_fpr": 0.7777777777777778,
+    "precision_at_25": 0.72,
+    "precision_at_50": 0.4,
     "simulated_scams_intercepted": 17.0,
-    "legitimate_payments_interrupted": 0.0,
-    "hard_negative_count": 897.0,
-    "hard_negative_fp_count": 0.0,
-    "hard_negative_fpr": 0.0,
-    "synthetic_scam_inr_intercepted": 748613.09,
-    "synthetic_fp_inr_interrupted": 0.0
+    "legitimate_payments_interrupted": 3.0,
+    "hard_negative_count": 890.0,
+    "hard_negative_fp_count": 3.0,
+    "hard_negative_fpr": 0.0033707865168539327,
+    "synthetic_scam_inr_intercepted": 714561.55,
+    "synthetic_fp_inr_interrupted": 121112.01
   },
   "calibration": {
     "calibrator_version": "payer-lgbm-v1-cal-1",
-    "method": "isotonic",
+    "method": "sigmoid",
     "calibration_dataset": "scamworld-payer-s42",
-    "calibration_timestamp": "2026-12-05T05:40:28.805926Z",
-    "brier_score": 0.005832936546446033,
-    "ece": 2.5415350291736357e-18,
-    "calibrator_artifact_path": "D:\\work\\prahari-Guard\\ai\\artifacts\\calibrators\\payer-lgbm-v1_calibrator.json",
-    "calibrator_sha256": "81e31f80958dcf86077971f478e947da80da23b0b2f5fdd24a8e9b5bc815afb1"
+    "calibration_timestamp": "2026-12-13T14:20:14.373481Z",
+    "brier_score": 0.0034089693805856272,
+    "ece": 0.007400993644177761,
+    "evaluation_split": "holdout:val",
+    "calibrator_artifact_path": "artifacts/calibrators/payer-lgbm-v1_calibrator.json",
+    "calibrator_sha256": "992d667dd3f40b777e34287b1a86208f571b8bd07fa583d3cb0ba6371d8ce9af"
   },
   "thresholds": [
     {
       "profile_name": "research_f1_opt",
-      "threshold": 0.99,
-      "rationale": "Validation F1-optimal threshold (val F1=0.746)",
+      "threshold": 0.47050823788632595,
+      "rationale": "Validation F1-optimal threshold (val F1=0.879)",
       "alert_budget": null,
       "expected_fp_per_1k": null
     },
     {
       "profile_name": "alert_budget",
-      "threshold": 0.1765,
-      "rationale": "Top 2.0% review capacity budget on validation split",
+      "threshold": 0.2652001653252687,
+      "rationale": "Top 2.0% review capacity on validation: 68 of 3441 rows alerted (cap 68, ties kept whole)",
       "alert_budget": 0.02,
       "expected_fp_per_1k": null
     },
     {
       "profile_name": "low_fp_tolerance",
-      "threshold": 0.1765,
-      "rationale": "Targeted <= 5.0 false positives per 1,000 legitimate transactions",
+      "threshold": 0.32920630308239207,
+      "rationale": "Targeted <= 5.0 false positives per 1,000 legitimate validation rows: 16 FP of 3396 legit (cap 16)",
       "alert_budget": null,
       "expected_fp_per_1k": 5.0
     }
   ],
-  "artifact_path": "D:\\work\\prahari-Guard\\ai\\artifacts\\models\\payer-lgbm-v1.lgbm.json",
-  "artifact_sha256": "e11d8218e57d43c5b2e9cfa0fc910fe6896485b3619abff41fb24bac383aa279",
-  "onnx_artifact_path": "D:\\work\\prahari-Guard\\ai\\artifacts\\models\\payer-lgbm-v1.onnx",
-  "onnx_artifact_sha256": "83059c3a2013335aa6266f22ac6d6ee6197062ad4180304ad7f44bdb0f7b01fb",
+  "artifact_path": "artifacts/models/payer-lgbm-v1.lgbm.json",
+  "artifact_sha256": "27275501b6c6905ad373bf9992676650bd881dbb5c36f498068202e503ea16b8",
+  "onnx_artifact_path": "artifacts/models/payer-lgbm-v1.onnx",
+  "onnx_artifact_sha256": "80a31a5d6e207b4d6561a060701a6e0feb36dadf4472dde8de63f33a9b3fb020",
   "inference_requirements": {
-    "onnx_max_abs_diff": 8.059413359603963e-8,
+    "onnx_max_abs_diff": 7.897661764518817e-8,
     "n_features": 47
   },
   "leakage_checks_passed": true,
+  "leakage_report": {
+    "passed": true,
+    "checks": {
+      "no_label_derived_features": {
+        "passed": true,
+        "detail": "label-like columns: []"
+      },
+      "temporal_split_ordering": {
+        "passed": true,
+        "detail": "max(event_ts) of each split <= min of the next"
+      },
+      "truncation_invariance": {
+        "passed": true,
+        "detail": "9178 rows rebuilt at 2026-11-11T08:41:46.470490368+00:00 from label-scrubbed data; 0 differing cells in []"
+      }
+    }
+  },
   "model_card_path": "docs/MODEL_CARD.md",
+  "trained_by": null,
   "approval_state": "CALIBRATED",
   "approved_by": null,
   "approved_at": null,

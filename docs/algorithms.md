@@ -309,11 +309,11 @@ Per principal (API client or user) and per route class (`score`, `ingest`, `defa
 1. Require Idempotency-Key on all POSTs that create or change state (except /payments/score, which uses txn_ref).
 2. hash = sha256(method + path + canonical_json(body)).
 3. INSERT idempotency_keys(status=IN_PROGRESS) ON CONFLICT DO NOTHING.
-   - Inserted → run handler in the same transaction; store status=COMPLETED, response; commit.
+   - Inserted → run the handler, then store status=COMPLETED and the response in a separate transaction (not atomic with the handler's writes; a crash in between leaves an IN_PROGRESS key that is reclaimed after `IDEMPOTENCY_IN_PROGRESS_LEASE_SECONDS`).
    - Conflict and row COMPLETED and hash equal → return stored response, header Idempotent-Replayed: true.
    - Conflict and hash differs → 409 idempotency_conflict.
    - Conflict and IN_PROGRESS → 409 idempotency_in_progress (client retries later).
-4. TTL 24 h (purged by pg_cron).
+4. TTL 24 h (expired keys are purged by the worker retention job).
 ```
 
 ### S9.18 Machine request signing

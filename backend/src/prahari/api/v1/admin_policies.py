@@ -9,9 +9,9 @@ from fastapi import APIRouter, Depends, Request, Response
 from prahari.api.idempotency import run_idempotent
 from prahari.api.schemas.payments import PolicyOut, PolicyUpsertRequest
 from prahari.api.security import require
-from prahari.api.v1.deps_b6 import get_policy_admin_service
+from prahari.api.v1.deps_b6 import actor_from_principal, get_policy_admin_service
 from prahari.domain.authz import Permission, Principal
-from prahari.ports.payments import PolicyRecord
+from prahari.ports.payments import ActorContext, PolicyRecord
 
 router = APIRouter(prefix="/v1/admin/policies", tags=["admin-policies"])
 
@@ -27,6 +27,16 @@ def _to_policy_out(pol: PolicyRecord) -> PolicyOut:
         approved_by=pol.approved_by,
         created_at=pol.created_at,
         activated_at=pol.activated_at,
+    )
+
+
+def _actor(request: Request, principal: Principal) -> ActorContext:
+    actor_type, actor_id = actor_from_principal(principal)
+    return ActorContext(
+        tenant_id=principal.tenant_id,
+        actor_type=actor_type,
+        actor_id=actor_id,
+        request_id=getattr(request.state, "request_id", None),
     )
 
 
@@ -53,6 +63,7 @@ async def create_policy_draft(
             tenant_id=principal.tenant_id,
             content=payload.content,
             actor_user_id=actor_uuid,
+            actor=_actor(request, principal),
         )
         return _to_policy_out(pol).model_dump(mode="json")
 
@@ -80,6 +91,7 @@ async def update_policy_draft(
             tenant_id=principal.tenant_id,
             content=payload.content,
             actor_user_id=actor_uuid,
+            actor=_actor(request, principal),
             expected_version=version,
         )
         return _to_policy_out(pol).model_dump(mode="json")
@@ -102,7 +114,9 @@ async def simulate_policy(
     svc = get_policy_admin_service(request)
 
     async def _exec() -> dict[str, Any]:
-        pol = await svc.simulate_policy(tenant_id=principal.tenant_id, version=version)
+        pol = await svc.simulate_policy(
+            tenant_id=principal.tenant_id, version=version, actor=_actor(request, principal)
+        )
         return _to_policy_out(pol).model_dump(mode="json")
 
     return await run_idempotent(
@@ -131,6 +145,7 @@ async def approve_policy(
             tenant_id=principal.tenant_id,
             version=version,
             approver_id=actor_uuid,
+            actor=_actor(request, principal),
         )
         return _to_policy_out(pol).model_dump(mode="json")
 
@@ -160,6 +175,7 @@ async def activate_policy(
             tenant_id=principal.tenant_id,
             version=version,
             activator_id=actor_uuid,
+            actor=_actor(request, principal),
         )
         return _to_policy_out(pol).model_dump(mode="json")
 
@@ -181,7 +197,9 @@ async def shadow_policy(
     svc = get_policy_admin_service(request)
 
     async def _exec() -> dict[str, Any]:
-        pol = await svc.shadow_policy(tenant_id=principal.tenant_id, version=version)
+        pol = await svc.shadow_policy(
+            tenant_id=principal.tenant_id, version=version, actor=_actor(request, principal)
+        )
         return _to_policy_out(pol).model_dump(mode="json")
 
     return await run_idempotent(

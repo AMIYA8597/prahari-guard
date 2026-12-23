@@ -2,22 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import re
-import sys
 from dataclasses import dataclass
-from pathlib import Path
 
 import structlog
 
+from prahari.core.ai_runtime import locate_ai_package
 from prahari.core.errors import ValidationError
 from prahari.domain.enums import DraftKind, Language
 from prahari.domain.investigator import DraftClaim
 from prahari.ports.investigator import EvidenceBundle
 
 _LOGGER = structlog.get_logger(__name__)
-_REPO_ROOT = Path(__file__).resolve().parents[5]
-_AI_AVAILABLE = (_REPO_ROOT / "ai").is_dir()
 
 _INJECTION_PATTERNS = (
     re.compile(r"(?i)ignore\s+(all\s+)?(previous|prior)\s+instructions"),
@@ -65,12 +63,13 @@ async def synthesize_grounded_draft(
 
     safe_question = _sanitize_untrusted_question(question)
 
-    if _AI_AVAILABLE and str(_REPO_ROOT) not in sys.path:
-        sys.path.insert(0, str(_REPO_ROOT))
+    # Puts a source checkout's repo root on sys.path; in the AI image `ai` is on PYTHONPATH.
+    locate_ai_package()
 
     try:
         ai_inv = importlib.import_module("ai.investigator")
-        registry = ai_inv.InvestigatorToolRegistry()
+        # First construction indexes the policy corpus (CPU-bound); keep it off the event loop (R18).
+        registry = await asyncio.to_thread(ai_inv.InvestigatorToolRegistry)
         rec = ai_inv.build_case_record_from_evidence_bundle(bundle)
         registry.register_case(rec)
         agent = ai_inv.GroundedInvestigatorAgent(tools=registry)

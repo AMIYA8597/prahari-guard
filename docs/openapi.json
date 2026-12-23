@@ -776,6 +776,17 @@
             "title": "Checked Count",
             "type": "integer"
           },
+          "next_from_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next From Seq"
+          },
           "ok": {
             "title": "Ok",
             "type": "boolean"
@@ -1431,6 +1442,7 @@
           "weight": {
             "anyOf": [
               {
+                "maximum": 1000.0,
                 "minimum": 0.0,
                 "type": "number"
               },
@@ -1789,12 +1801,15 @@
             "default": "HAIRCUT"
           },
           "total_amount_paise": {
+            "maximum": 1000000000000.0,
             "minimum": 1.0,
             "title": "Total Amount Paise",
             "type": "integer"
           },
           "txn_rrns": {
             "items": {
+              "maxLength": 64,
+              "minLength": 1,
               "type": "string"
             },
             "maxItems": 50,
@@ -2033,7 +2048,11 @@
             "type": "integer"
           },
           "mode": {
-            "default": "simulated",
+            "enum": [
+              "live",
+              "demo",
+              "in_memory"
+            ],
             "title": "Mode",
             "type": "string"
           },
@@ -2065,7 +2084,8 @@
           "approved_holds",
           "review_decisions",
           "active_traces",
-          "quarantined_evidence"
+          "quarantined_evidence",
+          "mode"
         ],
         "title": "DashboardSummaryOut",
         "type": "object"
@@ -2183,6 +2203,9 @@
         "properties": {
           "evidence_ids": {
             "items": {
+              "maxLength": 160,
+              "minLength": 6,
+              "pattern": "^EV:[A-Z]+:[A-Za-z0-9_\\-:.]+$",
               "type": "string"
             },
             "maxItems": 50,
@@ -3237,6 +3260,8 @@
           "balance_after_paise": {
             "anyOf": [
               {
+                "maximum": 1000000000000000.0,
+                "minimum": -1000000000000000.0,
                 "type": "integer"
               },
               {
@@ -4720,6 +4745,7 @@
           "amount_paise": {
             "anyOf": [
               {
+                "maximum": 1000000000000.0,
                 "minimum": 1.0,
                 "type": "integer"
               },
@@ -4758,6 +4784,8 @@
           },
           "linked_txn_refs": {
             "items": {
+              "maxLength": 64,
+              "minLength": 1,
               "type": "string"
             },
             "maxItems": 100,
@@ -4766,6 +4794,9 @@
           },
           "reason_codes": {
             "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Z0-9_]+$",
               "type": "string"
             },
             "maxItems": 32,
@@ -4805,6 +4836,8 @@
           },
           "document_refs": {
             "items": {
+              "maxLength": 256,
+              "minLength": 1,
               "type": "string"
             },
             "maxItems": 50,
@@ -6151,6 +6184,8 @@
           },
           "balance_paise": {
             "default": 0,
+            "maximum": 1000000000000000.0,
+            "minimum": -1000000000000000.0,
             "title": "Balance Paise",
             "type": "integer"
           },
@@ -6652,6 +6687,8 @@
             "name": "account_ref",
             "required": true,
             "schema": {
+              "maxLength": 96,
+              "minLength": 1,
               "title": "Account Ref",
               "type": "string"
             }
@@ -6704,6 +6741,8 @@
             "name": "account_ref",
             "required": true,
             "schema": {
+              "maxLength": 96,
+              "minLength": 1,
               "title": "Account Ref",
               "type": "string"
             }
@@ -7778,6 +7817,32 @@
     "/v1/audit:verify": {
       "post": {
         "operationId": "verify_audit_endpoint_v1_audit_verify_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from_seq",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 4611686018427387904,
+              "minimum": 1,
+              "title": "From Seq",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 5000,
+              "maximum": 20000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7788,6 +7853,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Verify Audit Endpoint",
@@ -8487,6 +8562,8 @@
             "name": "customer_ref",
             "required": true,
             "schema": {
+              "maxLength": 64,
+              "minLength": 1,
               "title": "Customer Ref",
               "type": "string"
             }
@@ -8541,6 +8618,8 @@
             "name": "customer_ref",
             "required": true,
             "schema": {
+              "maxLength": 64,
+              "minLength": 1,
               "title": "Customer Ref",
               "type": "string"
             }
@@ -8584,6 +8663,8 @@
             "name": "customer_ref",
             "required": true,
             "schema": {
+              "maxLength": 64,
+              "minLength": 1,
               "title": "Customer Ref",
               "type": "string"
             }
@@ -8637,6 +8718,8 @@
             "name": "customer_ref",
             "required": true,
             "schema": {
+              "maxLength": 64,
+              "minLength": 1,
               "title": "Customer Ref",
               "type": "string"
             }
@@ -8682,6 +8765,8 @@
             "name": "customer_ref",
             "required": true,
             "schema": {
+              "maxLength": 64,
+              "minLength": 1,
               "title": "Customer Ref",
               "type": "string"
             }
@@ -8734,6 +8819,8 @@
             "name": "external_ref",
             "required": true,
             "schema": {
+              "maxLength": 64,
+              "minLength": 1,
               "title": "External Ref",
               "type": "string"
             }

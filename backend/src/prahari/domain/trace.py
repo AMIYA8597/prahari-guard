@@ -224,13 +224,16 @@ def _enqueue_debits(
     if node.debits_fetched_until is not None and horizon <= node.debits_fetched_until:
         return
     fetch_from = max(after, node.debits_fetched_until) if node.debits_fetched_until else after
-    node.debits_fetched_until = horizon
-    for deb in state.ledger.debits(
-        account,
-        after=fetch_from,
-        until=horizon,
-        limit=state.params.max_debits_per_node,
-    ):
+    limit = state.params.max_debits_per_node
+    batch = list(state.ledger.debits(account, after=fetch_from, until=horizon, limit=limit))
+    if len(batch) >= limit:
+        # The ledger cut the page: later outflows exist but were not read. Say so, and only
+        # mark the window fetched up to the last debit seen so a later pass resumes there.
+        state.truncated = True
+        node.debits_fetched_until = max(ensure_utc(d.at) for d in batch)
+    else:
+        node.debits_fetched_until = horizon
+    for deb in batch:
         if deb.txn_id in node.seen_debit_ids:
             continue
         deb_at = ensure_utc(deb.at)

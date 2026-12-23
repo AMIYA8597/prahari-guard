@@ -56,10 +56,10 @@ Per the repository's canonical `AGENTS.md` layout and pre-existing `web/README.m
 1. **Server Components by Default:** Layouts, route shells, static regulatory disclaimers, and Part 2 offline artifact summaries (`ai/artifacts/reports/*.json`, `ai/artifacts/manifests/*.json`) load on the server without shipping unnecessary JS to the client.
 2. **Isolated Client Boundaries:** Only interactive tables (`@tanstack/react-table`), forms (`react-hook-form` + `zod`), charts (`recharts`), graph explorer (`cytoscape`), optional 3D scene (`@react-three/fiber` + `@react-three/drei`), and confirmation dialogs are Client Components.
 3. **Dynamic Imports for Heavy Bundles:**
-   - Cytoscape graph canvas (`web/src/components/graph/GraphCanvas.tsx`) — loaded only on `/dashboard/graph*` and case graph tabs.
+   - Cytoscape graph explorer (`web/src/components/graph/GraphExplorerWorkspace.tsx`) — `next/dynamic` import on `/dashboard/graph/[accountId]`.
    - Optional 3D network visualization (`web/src/components/3d/NetworkFlowScene.tsx`) — disabled on mobile (`< 1024px`) and under `prefers-reduced-motion: reduce`; dynamically imported only when explicitly enabled.
-   - Recharts chart panels — dynamically split per visualization card.
-   - PDF previewer (`react-pdf`) — loaded on demand for report previews.
+   - Recharts chart panels (`web/src/components/charts/DashboardCharts.tsx`) — dynamically imported on `/dashboard`.
+   - There is no in-app PDF previewer; reports are downloaded from the API.
 
 ---
 
@@ -84,5 +84,6 @@ All FastAPI requests flow exclusively through a single typed client generated ag
 ## 5. Security & Authority Boundaries
 
 - **Zero Secrets in Browser:** `SUPABASE_SERVICE_ROLE_KEY`, database credentials, `PII_ENCRYPTION_KEYS`, `BLIND_INDEX_KEY`, `CONSORTIUM_HMAC_KEYS`, `API_KEY_PEPPER`, and LLM keys are never referenced in `web/src/` client bundles (`NEXT_PUBLIC_*` restricted strictly to `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_API_BASE_URL`, and `NEXT_PUBLIC_FF_*` feature flags).
+- **Per-request nonce CSP:** `src/proxy.ts` sets the Content-Security-Policy on every response (redirects included) from `src/lib/security/csp.ts`: `script-src 'self' 'nonce-<random>' 'strict-dynamic'`, with no `'unsafe-inline'` for scripts (`'unsafe-eval'` is added only in development for React refresh). The root layout reads the request headers, so every route renders dynamically and Next.js stamps the nonce on its own scripts. Open item: Supabase-mode sign-in still keeps the session in browser storage; moving it to httpOnly cookies (server-side Supabase auth, like the JWT-paste BFF) is tracked as a follow-up.
 - **Backend Is Sole Authority:** `PermissionGate` hides controls a user cannot perform for cleaner UX, while FastAPI `require(Permission.*)` + Postgres RLS remain the sole enforcement authority.
 - **Synthetic & Draft Disclosures:** All banking entities (`PRBA`, `PRBB`, `PRBC`), customer records, RBI Draft SOP timers (`rbi_draft_2026_09_11.yaml`), and AI drafts (`[DRAFT — NON-BINDING]`, `requires_human_review = true`) remain clearly labelled throughout the UI.

@@ -249,8 +249,15 @@ export function GraphExplorerWorkspace({ initialData, onExpandNode }: GraphExplo
     cy.elements().removeClass("highlighted");
     const rootNode = nodes.find((n) => n.is_root);
     if (!rootNode) return;
-    const dijkstra = cy.elements().dijkstra({ root: `#${rootNode.id}`, directed: false });
+    // Look nodes up by id, never via a `#id` selector: UUIDs may start with a digit, which is
+    // not a valid CSS identifier and makes the selector throw or match nothing.
+    const root = cy.getElementById(rootNode.id);
     const target = cy.getElementById(selectedNode.id);
+    if (root.empty() || target.empty()) {
+      setShortestPathInfo(`Node ${shortId(selectedNode.id)} is not in the visible graph.`);
+      return;
+    }
+    const dijkstra = cy.elements().dijkstra({ root, directed: false });
     const dist = dijkstra.distanceTo(target);
     if (!Number.isFinite(dist)) {
       setShortestPathInfo(`No path in current visible graph to ${shortId(selectedNode.id)}.`);

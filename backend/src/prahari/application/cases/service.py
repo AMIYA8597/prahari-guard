@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from prahari.adapters.models.yaml_loader import load_baseline_mule_model
 from prahari.core.clock import Clock
 from prahari.core.errors import NotFoundError
 from prahari.core.pagination import Page
@@ -47,12 +46,12 @@ class MuleMonitorService:
         feature_store: FeatureStore,
         cases_repo: CasesRepository,
         clock: Clock,
-        mule_model: MuleRiskModel | None = None,
+        mule_model: MuleRiskModel,
     ) -> None:
         self.feature_store = feature_store
         self.cases_repo = cases_repo
         self.clock = clock
-        self._model = mule_model or load_baseline_mule_model()
+        self._model = mule_model
 
     async def evaluate_account(self, *, tenant_id: UUID, account_id: UUID) -> MuleProfileRecord:
         """Recompute account mule features/score and persist alert/case updates."""

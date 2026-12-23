@@ -6,7 +6,8 @@ from fastapi import Request
 
 from prahari.adapters.db.repositories.payments_repo import PostgresPaymentsRepository
 from prahari.adapters.models.ai_bridge import AiPayerModelBridge
-from prahari.adapters.models.yaml_loader import load_baseline_payer_model
+from prahari.adapters.models.yaml_loader import load_baseline_payer_model, load_default_compiled_policy
+from prahari.adapters.notify.notices import NoticeRenderer
 from prahari.api.security import get_clock, get_db_engine, get_key_provider
 from prahari.application.payments.admin_service import (
     CustomerControlsService,
@@ -19,11 +20,32 @@ from prahari.application.payments.scoring_service import (
 )
 from prahari.domain.authz import Principal
 from prahari.domain.enums import ActorType
+from prahari.domain.policy import CompiledPolicy
 from prahari.domain.scoring import PayerRiskModel
 from prahari.ports.feature_store import FeatureStore
+from prahari.ports.notices import NoticeRendererPort
 from prahari.ports.payments import PaymentsRepository
 from prahari.settings import Settings
 from prahari.workers.bootstrap import build_feature_store
+
+
+def get_notice_renderer(request: Request) -> NoticeRendererPort:
+    """Resolve the shared notice-template renderer (cached on app.state)."""
+    renderer: NoticeRendererPort | None = getattr(request.app.state, "notice_renderer", None)
+    if renderer is None:
+        renderer = NoticeRenderer()
+        request.app.state.notice_renderer = renderer
+    return renderer
+
+
+def get_default_policy(request: Request) -> CompiledPolicy:
+    """Load and compile the default policy YAML once per app (cached on app.state)."""
+    policy: CompiledPolicy | None = getattr(request.app.state, "default_policy", None)
+    if policy is None:
+        settings: Settings = request.app.state.settings
+        _, policy = load_default_compiled_policy(settings.POLICY_DEFAULT_PATH)
+        request.app.state.default_policy = policy
+    return policy
 
 
 def get_payments_repo(request: Request) -> PaymentsRepository:
@@ -58,17 +80,21 @@ def get_payer_model(request: Request) -> PayerRiskModel:
     cached: PayerRiskModel | None = getattr(request.app.state, "payer_model", None)
     if cached is not None:
         return cached
-    settings: Settings = request.app.state.settings
-    model: PayerRiskModel
-    if settings.PAYER_MODEL_PROVIDER == "onnx":
-        model = AiPayerModelBridge(
-            manifest_path=settings.AI_MANIFEST_PATH,
-            require_approved=(settings.ENV == "prod"),
-        )
-    else:
-        model = load_baseline_payer_model()
+    model = build_payer_model(request.app.state.settings)
     request.app.state.payer_model = model
     return model
+
+
+def build_payer_model(settings: Settings) -> PayerRiskModel:
+    """Build the configured payer model; in prod an ONNX load failure raises (fail closed)."""
+    if settings.PAYER_MODEL_PROVIDER == "onnx":
+        prod = settings.ENV == "prod"
+        return AiPayerModelBridge(
+            manifest_path=settings.AI_MANIFEST_PATH,
+            require_approved=prod,
+            strict=prod,
+        )
+    return load_baseline_payer_model()
 
 
 def get_scoring_service(request: Request) -> PaymentScoringService:
@@ -81,7 +107,9 @@ def get_scoring_service(request: Request) -> PaymentScoringService:
         clock=get_clock(request),
         model_deps=ScoringConfigDeps(
             payer_model=get_payer_model(request),
+            default_policy=get_default_policy(request),
             key_provider=get_key_provider(request),
+            notice_renderer=get_notice_renderer(request),
         ),
     )
 
@@ -93,6 +121,7 @@ def get_controls_service(request: Request) -> CustomerControlsService:
         settings=request.app.state.settings,
         clock=get_clock(request),
         key_provider=get_key_provider(request),
+        notice_renderer=get_notice_renderer(request),
     )
 
 
