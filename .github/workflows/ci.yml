@@ -60,7 +60,7 @@ jobs:
 
       - name: Upload coverage and SBOM artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-quality-artifacts
           path: |
@@ -148,7 +148,7 @@ jobs:
 
       - name: Upload Playwright report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: web-playwright-report
           path: web/playwright-report
@@ -441,7 +441,7 @@ jobs:
 
       - name: Upload OWASP ZAP baseline report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zap-dast-baseline-report
           path: |
