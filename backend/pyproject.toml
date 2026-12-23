@@ -164,5 +164,5 @@ dev = [
     "respx>=0.23.1",
     "ruff>=0.17.6",
     "schemathesis>=4.35.0",
-    "types-pyyaml>=6.0.12.20261122",
+    "types-pyyaml>=6.0.12.20261220",
 ]
