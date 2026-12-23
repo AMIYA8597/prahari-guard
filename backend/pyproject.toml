@@ -23,7 +23,7 @@ dependencies = [
     "uuid-utils>=0.12.0",
     "opentelemetry-sdk>=1.45.3",
     "opentelemetry-exporter-otlp>=1.45.3",
-    "opentelemetry-instrumentation-fastapi>=0.66b3",
+    "opentelemetry-instrumentation-fastapi>=0.67b2",
     "python-multipart>=0.0.34",
 ]
 
